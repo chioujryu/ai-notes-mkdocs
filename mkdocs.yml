@@ -117,6 +117,7 @@ nav:
               - T5: llm/models/t5.md
               - Switch Transformer: llm/models/switch-transformer.md
               - Qwen3: llm/models/qwen3.md
+              - Qwen3.5: llm/models/qwen3.5.html
               - deepseek-v3: llm/models/deepseek-v3.md
               - deepseek-r1: llm/models/deepseek-r1.md
           - Tasks:

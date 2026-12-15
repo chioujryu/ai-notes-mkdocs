@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="換一張收據，看 Qwen3.5 怎麼從圖片算到下一個字。跟著架構圖，逐步驗算視覺編碼、Gated DeltaNet、門控注意力和 MoE。">
+<title>Qwen3.5 怎麼看懂一張收據？ · AI Notes</title>
+<link rel="stylesheet" href="assets/qwen3.5/lesson.css">
+<script type="module" src="assets/qwen3.5/lesson.js"></script>
+</head>
+<body>
+<a class="skip" href="#story">跳到筆記</a>
+<header>
+  <nav aria-label="網站與算例">
+    <a class="brand" href="../../"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg>AI Notes</a>
+    <span class="crumb">LLM　/　Qwen3.5</span>
+    <div class="switch" role="group" aria-label="切換收據">
+      <button data-case="A" aria-pressed="true">A　已付</button><button data-case="B" aria-pressed="false">B　未付</button>
+    </div>
+    <button id="all" aria-expanded="false">展開全部</button>
+    <label class="precision">小數<select id="digits" aria-label="小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+  </nav>
+  <div id="progress"></div>
+</header>
+<div class="layout">
+  <aside aria-label="架構圖與步驟導覽">
+    <div class="pager">
+      <button id="back" aria-label="上一步" title="上一步">←</button>
+      <select id="jump" aria-label="跳到計算步驟"></select>
+      <button id="next" aria-label="下一步" title="下一步">→</button>
+      <button id="reveal" aria-controls="drawing" aria-expanded="false">看圖</button>
+    </div>
+    <div id="drawing">
+      <div id="diagram"></div>
+      <div class="legend"><span id="caption">圖 1　圖文模型</span><button id="overview">看總圖</button></div>
+    </div>
+    <div id="now"></div>
+  </aside>
+  <main>
+    <noscript>請開啟 JavaScript，才能看到即時計算的矩陣、架構圖與換圖結果。</noscript>
+    <section id="story" data-name="從收據開始">
+      <h1>Qwen3.5 怎麼看懂一張收據？</h1>
+      <p class="lead">月底要報帳了。兩張收據，金額一樣、店名一樣，只有一個小勾的位置不同。你問模型「這張收據已付款嗎？」它怎麼知道該回答「是」還是「否」？</p>
+      <figure class="slip-demo">
+        <div class="slip">
+          <div class="merchant">日光文具行　<span>收據</span></div>
+          <div class="purchase"><span>影印紙　× 2</span><strong>NT$ 240</strong></div>
+          <div class="fields"><b>已付款</b><b>未付款</b></div>
+          <div id="mark"></div>
+        </div>
+        <figcaption><strong id="caseTitle"></strong><p>試著切換上方的 A、B。看勾移到另一格時，下面的數字會怎麼變。</p><a href="#compare">先看兩次的結果 ↓</a></figcaption>
+      </figure>
+      <p>如果只把收據上的字抄下來，兩張都有「已付款」和「未付款」。關鍵是<b>勾在誰的下面</b>。所以我們要一起看文字、墨水和位置。</p>
+      <p>現在把工作量放大。你一次丟給助理幾十頁單據，每頁又會切出很多圖塊。假如每層都讓每個位置跟其他位置一一比對，長度翻倍，分數表就有四倍大。可是只留一份摘要，又可能把那個小勾記錯。</p>
+      <h2>為什麼有兩種注意力？</h2>
+      <p>你可以先在筆記本上更新重點，需要核對時再翻原件。Qwen3.5 的語言模型也把兩種工作交替做。<b>前三層</b>用 Gated DeltaNet 更新固定大小的記憶，<b>第四層</b>用 Gated Attention 回看前面的 token。整組重複 15 次。需要回看的層仍然要存 K、V，長文件的成本依然會增加。</p>
+      <p><a href="./qwen3/">Qwen3</a> 讓我們認識語言模型和專家分工，Qwen3-VL 讓圖片也能進入對話。這次看的是能一起讀圖和文字的 <b>Qwen3.5-397B-A17B</b>。用官方的說法，語言模型總共約 3970 億個參數，每個 token 約用到 170 億個。小一點的 <a href="https://huggingface.co/Qwen/Qwen3.5-9B#model-overview">9B 版</a>每個位置都走同一個前饋網路，沒有這裡的專家選拔。</p>
+      <div class="reader">
+        <h3>先說好，下面的數字怎麼讀？</h3>
+        <p><b>先看原模型的 shape。</b> 橫著一列放一個位置，直著一欄放一項特徵。一次只讀一張，通常省去最外面的 batch = 1。比方說，83×4096 就是 83 列，每列 4096 個數。</p>
+        <p><b>再展開小算例。</b> 用同一個問題、固定的教學權重，算完一層視覺編碼和一整組四層解碼。隱藏寬度縮成 4，詞表縮成 11，所有中間值都能查。這些數字用來練習，沒有載入官方 397B 權重。</p>
+        <p>「·」做矩陣乘法，「⊙」把相同位置的數字相乘。運算會保留精度，只在畫面上四捨五入。點架構圖就能跳到對應步驟。</p>
+      </div>
+      <a class="start" href="#pixels">從第一個像素開始 ↓</a>
+    </section>
+    <section id="pixels" data-name="把圖片變成數字" data-fig="vision">
+      <h2>照片進來，模型先看到什麼？</h2>
+      <p>先把事情做簡單。這批收據的格式固定，左格代表已付，右格代表未付。我們只裁下兩個勾選區，不讓店名、金額干擾。下面就是這張小圖，按顏色拆成紅、綠、藍三張表。</p>
+      <div id="pixelView"></div>
+      <p>白紙的紅色值是 255，墨水是 16。先把 0 到 255 拉到 0 到 1，再把中間點移到 0。白紙變成 1，墨水的紅色變成 <b>(16 ÷ 255 − 0.5) ÷ 0.5 ≈ −0.8745</b>。綠、藍也做一樣的事。</p>
+      <p class="shape">RGB [192 × 384 × 3] → 兩幀 [2 × 192 × 384 × 3]<br>網格 [1 × 12 × 24] → P [288 × 1536]</p>
+      <p>原尺寸示例把這 4×8 格各放大成 48×48 像素，得到 192×384。模型一次讀兩幀，靜態圖就複製一份。每個圖塊高寬各 16，連同時間和顏色共有 2 × 16 × 16 × 3 = 1536 個數。切完一共有 12 × 24 = 288 塊。</p>
+      <div id="bigPatches"></div>
+      <p>接下來手算時，每塊改成 2×2 像素。所以我們拿到 8 列，每列 24 個數。先排左側相鄰的四塊，再排右側四塊，等一下合併才不會把兩格混在一起。</p>
+    </section>
+    <section id="patch" data-name="圖塊投影" data-fig="vision">
+      <h2>一大串顏色，怎麼變成一列特徵？</h2>
+      <p>拿起第一塊。把每個顏色的兩幀都攤平，排成一列。原本這一步是 3D 卷積，因為卷積核剛好蓋住一整塊，走一步也剛好換一塊，所以可以直接寫成一次矩陣乘法。</p>
+      <p class="shape">P [288×1536] · W [1536×1152] + b [1×1152] = H [288×1152]<br>H [288×1152] + E<sub>位置</sub> [288×1152] = X [288×1152]</p>
+      <p>如果只看顏色，把一塊白紙移到另一邊，算出來還是白紙。要分清左右，模型會把學到的 48×48 位置表縮放到 12×24。每個新位置找附近四個點，離誰近就多拿一點，最後把這份位置資訊加進去。</p>
+    </section>
+    <section id="vision" data-name="看懂整張圖" data-fig="vision">
+      <h2>一小塊墨水，跟旁邊哪一塊有關？</h2>
+      <p>一個勾可能剛好跨過切線。只看其中一塊，會以為它只是一個點。這時要讓每塊都看得到其他塊，包含它的右邊和下面。</p>
+      <p>① <b>LayerNorm</b> 先從每列扣掉平均，再除以標準差（加上很小的穩定項）。② 投影成三份。Q 是我在找什麼，K 是我能用什麼線索被找到，V 是我能提供的內容。③ 把高、寬位置轉成角度，旋轉 Q 和 K，讓距離也能影響分數。</p>
+      <p class="shape">X′ [288×1152] · W<sub>QKV</sub> [1152×3456] + b [1×3456] → 16 頭<br>每頭 Q [288×72] · Kᵀ [72×288] ÷ √72 → softmax → A [288×288]<br>A [288×288] · V [288×72] = O [288×72]</p>
+      <div id="visionMap"></div>
+      <p>④ 把 16 個頭的結果接起來、投影，再加回原輸入。這條直接加回去的路叫<b>殘差</b>。⑤ 重新做一次 LayerNorm，經過兩次線性投影，中間用 GELU 調節大小。最後再加一次殘差。正式模型做 27 層，每層有自己的參數。</p>
+      <p class="shape">U = X + 投影(O) [288×1152]<br>U′ [288×1152] · W₁ [1152×4304] → GELU → [288×4304]<br>再乘 W₂ [4304×1152]，加回 U → [288×1152]</p>
+    </section>
+    <section id="merge" data-name="四塊合成一列" data-fig="vision">
+      <h2>可以少送幾列給語言模型嗎？</h2>
+      <p>可以。相鄰的四塊先各自做 LayerNorm，再把四列接成一長列。這裡沒有取平均，四塊裡的小勾都還在。接著用兩次投影，讓每列的寬度跟文字一樣。</p>
+      <p class="shape">[288×1152] → [72×4608] · W₁ [4608×4608] + b₁ [1×4608]<br>→ GELU → [72×4608] · W₂ [4608×4096] + b₂ [1×4096] → [72×4096]</p>
+      <p>原本 12×24 塊，現在只剩 6×12，也就是 72 個視覺 token。小例子剛好剩兩列，第一列來自左格，第二列來自右格。</p>
+      <div id="mergeView"></div>
+    </section>
+    <section id="tokens" data-name="文字與 ID">
+      <h2>「收據」會被切成幾個 token？</h2>
+      <p>這次是兩個。拿官方 tokenizer 實際切一次，得到下面這串。為了讓長度能重算，我們用最簡單的續寫格式，圖片後直接接「這張收據已付款嗎？答：」，沒有另外包聊天模板。</p>
+      <div class="scroll"><table><thead><tr><th>文字</th><th>這張</th><th>收</th><th>據</th><th>已</th><th>付款</th><th>嗎</th><th>？</th><th>答</th><th>：</th></tr></thead>
+      <tbody><tr><th>ID</th><td>138031</td><td>96150</td><td>99717</td><td>96221</td><td>100861</td><td>102897</td><td>10992</td><td>96517</td><td>4960</td></tr></tbody></table></div>
+      <p class="shape">IDs [1×83] = [248053, 248056, …, 248056, 248054, 138031, …, 4960]<br>查表 E [248320×4096] → X<sub>文字</sub> [83×4096]</p>
+      <p>248053 是圖片開始，248054 是結束。中間 72 個 248056 先佔位。加上 9 個文字 token，所以總長度是 1 + 72 + 1 + 9 = <b>83</b>。ID 只是編號，查表後每個編號才有自己的 4096 個數。</p>
+      <p>手算用這張小詞表。為了少寫幾列，我們把「收據」「已付款」「答：」各當成一個 token。</p>
+      <div id="vocab"></div>
+    </section>
+    <section id="fusion" data-name="把圖片放回句子">
+      <h2>圖片和文字在哪一步碰面？</h2>
+      <p>現在把 72 列圖片特徵，直接放到第 2 到第 73 列。文字的位置完全沒動。這就是為什麼前面要把圖片也做成 4096 欄。</p>
+      <p class="shape">X [83×4096] 的第 2…73 列 ← 視覺輸出 [72×4096]<br>位置編號 [3×1×83]，依序表示時間、高、寬</p>
+      <p>圖片裡上下左右都有意義。第一塊是 (1,1,1)，右邊一塊是 (1,1,2)，下一排第一塊是 (1,2,1)。最後一塊是 (1,6,12)，接下來的圖片結束標記從 (13,13,13) 算起。文字的三個編號都相同。</p>
+      <div id="fusionView"></div>
+    </section>
+    <section id="gdn1" data-name="第 1 層 · 記憶" data-fig="mixers">
+      <h2>看完一列，要在記憶裡改什麼？</h2>
+      <p>想像你在記帳。看到同一筆交易的更新，你會先翻一下原先記了多少，再補差額。Gated DeltaNet 裡的 <b>Delta 就是差額</b>。它每讀一個 token 就更新一張固定大小的表。</p>
+      <p>先用 RMSNorm 把每列的大小調整一下。這次不用扣平均，直接除以「平方的平均再開根號」。接著投影。Q 拿來查，K 指出要改哪裡，V 是這次想記下的值。</p>
+      <p class="shape">X′ [83×4096] · W<sub>QKV</sub> [4096×12288] → [83×12288]<br>Q、K 各 [83×16×128]，V [83×64×128]<br>W<sub>z</sub> [4096×8192]，W<sub>a</sub>、W<sub>b</sub> 各 [4096×64]</p>
+      <p>讓 Q、K、V 各欄先看自己和前面三列，做一次寬度 4 的因果卷積，再過 SiLU。這樣讀「款」時附近的「付」也能幫上忙。接著把 Q、K 的長度調到接近 1，Q 再除以 √128。每組 Q、K 給四個 V 頭使用。</p>
+      <h3>拿一個頭，跟著它走</h3>
+      <p>每一頭從一張全零的 S 開始。α 決定舊值要留多少，β 決定這次要補幾成。這兩個數也是從輸入算出來的。</p>
+      <p class="shape">α = exp(−exp(A<sub>log</sub>) ⊙ softplus(a + 偏置))，β = σ(b)<br>① S′ [128×128] = α × S<sub>舊</sub> [128×128]<br>② 預測 [1×128] = k [1×128] · S′ [128×128]<br>③ δ [1×128] = β × (v − 預測)<br>④ S<sub>新</sub> [128×128] = S′ + kᵀ [128×1] · δ [1×128]<br>⑤ 讀出 [1×128] = q [1×128] · S<sub>新</sub> [128×128]</p>
+      <p>當心順序。假設只看一格，原本記 4，先留一半就剩 2。現在看到 6，只補四分之一的差，得到 2 + 0.25 × (6 − 2) = <b>3</b>。下面改用收據的數字，表格也從一格變成四格。</p>
+      <div id="memory"></div>
+      <p>最後每頭的讀出先做 RMSNorm，乘上 SiLU(z)，接起來從 8192 欄投影回 4096 欄，再加回這一層的輸入。就算單據再長，每個頭的記憶表仍然是 128×128。</p>
+    </section>
+    <section id="moe1" data-name="第 1 層 · 專家" data-fig="moe">
+      <h2>有 512 個專家，每個字都要問一遍嗎？</h2>
+      <p>不用。每個位置先打 512 個分數，再請前 10 名處理。想像你找人核帳，先挑適合的人，再把他們的意見按比例合起來。這裡的「專家」各是一組不同的神經網路權重，沒有預先指定誰專看金額。</p>
+      <p class="shape">U′ = RMSNorm(U) [83×4096]<br>U′ · W<sub>路由</sub> [4096×512] → softmax [83×512] → 前 10 名 [83×10]</p>
+      <p>前 10 名的機率加起來不一定是 1。每個入選者都除以這 10 人的機率和，比例才會加回 1。你可以先看最後一列，手算版挑三位裡的兩位。</p>
+      <div id="router1"></div>
+      <p>每位專家拿到 m 列。它把同一個輸入送到兩條路，一條算出內容，一條用 SiLU 控制這些內容能過多少，兩邊逐項相乘。這就叫 <b>SwiGLU</b>。</p>
+      <p class="shape">Xₑ [m×4096] · W<sub>gate</sub> [4096×1024] → SiLU → G [m×1024]<br>Xₑ · W<sub>up</sub> [4096×1024] → B [m×1024]<br>(G ⊙ B) · W<sub>down</sub> [1024×4096] → 專家輸出 [m×4096]</p>
+      <p>還有一位共享專家，每一列都找它。它有獨立的 sigmoid 開關，不占前 10 名的位置。把選中專家的加權結果、共享專家的貢獻和原本的 U 加起來，第一層才算走完。</p>
+    </section>
+    <section id="gdn2" data-name="第 2 層 · 記憶" data-fig="mixers">
+      <h2>第二層還要記一次嗎？</h2>
+      <p>要。不過它讀到的已經是上一層整理過的特徵。這一層有自己的投影、卷積核和記憶。接過來的是上一層的輸出 Y₁，這層的 S 還是從零開始。拿下面的第三列跟第一層比，你會看到保留率也變了。</p>
+      <p class="shape">Y₁ [83×4096] → RMSNorm → Gated DeltaNet [83×8192]<br>· W<sub>out</sub> [8192×4096] + Y₁ → U₂ [83×4096]</p>
+      <div id="second"></div>
+    </section>
+    <section id="moe2" data-name="第 2 層 · 專家" data-fig="moe">
+      <h2>再選一次，還是同一批專家嗎？</h2>
+      <p>看下面最後一列的比例。每層的路由器都重新打分，每層也有自己的專家。即使兩次都選到 1 號，背後的權重也不同。</p>
+      <p class="shape">U₂′ [83×4096] · W<sub>路由</sub> [4096×512] → [83×512]<br>U₂ + 加權專家 + 共享專家 → Y₂ [83×4096]</p>
+      <div id="router2"></div>
+    </section>
+    <section id="gdn3" data-name="第 3 層 · 記憶" data-fig="mixers">
+      <h2>讀到句尾，圖上的勾還有影響嗎？</h2>
+      <p>問題最後兩個字「答：」沒有換，可是讀到這裡之前，兩張圖已經寫進不同的記憶。把最後一列並排看看，哪些欄開始有差？數字有變，代表資訊傳到了句尾。光看差多少，還不能判斷模型最後會答什麼。</p>
+      <p class="shape">Y₂ [83×4096] → 64 份記憶 [64×128×128]<br>每列讀出 64×128 個數 → 投影、加回 Y₂ → U₃ [83×4096]</p>
+      <div id="third"></div>
+    </section>
+    <section id="moe3" data-name="第 3 層 · 專家" data-fig="moe">
+      <h2>把第三層算完，再翻回去看原文</h2>
+      <p>共享專家也處理了圖片那兩列。如果漏掉這一路，下一層拿去算 K、V 的數字就會不一樣。先看末列的共享開關，再展開最後兩步，把三份結果加起來核對。</p>
+      <p class="shape">U₃′ [83×4096] · w<sub>共享</sub> [4096×1] → σ → [83×1]<br>U₃ + 路由結果 + σ ⊙ 共享輸出 → Y₃ [83×4096]</p>
+      <div id="router3"></div>
+    </section>
+    <section id="attention" data-name="第 4 層 · 回看" data-fig="mixers">
+      <h2>到了第四層，直接看前面的每一列</h2>
+      <p>你想核對勾在哪裡，可以回看單據。這層也是類似的做法。它能逐一比對先前位置的特徵，包括圖片所在的列。它看到的是前面三層處理過的結果。</p>
+      <p>先做 RMSNorm。Q 投影一次產生兩份資料，<b>每個頭內</b>一半是查詢，一半留到最後控制輸出。32 個查詢頭共用 2 組 K、V，每 16 頭共用一組。這就是 GQA，生成時可以少存不少 K、V。</p>
+      <p class="shape">X′ [83×4096] · W<sub>Q+閘</sub> [4096×16384] → [83×32×512]<br>拆成 Q、閘各 [83×32×256]。K、V 各 [83×2×256]</p>
+      <h3>圖片有高和寬，文字只有先後，位置怎麼算？</h3>
+      <p>Q 和 K 先各自做 RMSNorm。再拿出每頭前 64 欄，配成 32 對。時間分 11 對，高分 11 對，寬分 10 對，交錯排好。每一對根據自己的位置轉一下，其餘 192 欄不動。這是部分維度的 M-RoPE。小算例用 8 欄，轉 6 欄、留 2 欄，好讓三個方向都看得到。</p>
+      <p>算完 Q · Kᵀ，除以 √256 = 16。寫答案不能偷看後面，所以把每列右方還沒讀到的位置填成 −∞。做完 softmax，這些位置就分不到任何權重。</p>
+      <p class="shape">每頭 A [83×83] = softmax(Q [83×256] · Kᵀ [256×83] ÷ 16 + M [83×83])<br>(A · V [83×256]) ⊙ σ(閘) → [83×256]<br>並排 [83×8192] · W<sub>out</sub> [8192×4096] + Y₃ → U₄ [83×4096]</p>
+      <div id="fullMap"></div>
+      <p>注意兩個地方。圖片編碼時能雙向看，這裡只能看自己和前面。另外，權重高表示這一頭從該位置拿得多，光憑這張圖還不能說模型為什麼答對。</p>
+    </section>
+    <section id="moe4" data-name="第 4 層 · 專家" data-fig="moe">
+      <h2>回看以後，誰來處理新的資訊？</h2>
+      <p>第四層也要過一次 MoE。試著在這裡切換 A、B，看最後一列拿到工作的兩位專家是否相同。這一步能直接看到圖片的改動怎麼影響後面的分工。</p>
+      <p class="shape">U₄ [83×4096] + MoE(RMSNorm(U₄)) [83×4096] → Y₄ [83×4096]</p>
+      <div id="router4"></div>
+      <p>我們已經完整走過一組。原模型接著還有 14 組，合計 45 層 Gated DeltaNet、15 層 Gated Attention 和 60 次 MoE。下面手算用這一組的輸出接最後一站。</p>
+    </section>
+    <section id="output" data-name="算出下一個字">
+      <h2>最後一列，怎麼變成「是」或「否」？</h2>
+      <p>把最後的輸出做一次 RMSNorm。想知道冒號後面接什麼，只要拿末列去乘輸出權重。每一欄代表一個候選 token，先得到還沒換成機率的分數，也就是 logits。</p>
+      <p class="shape">h [1×4096] · W<sub>LM</sub> [4096×248320] = logits [1×248320]<br>softmax → P [1×248320] → 取最大值的位置 [1×1]</p>
+      <p>官方輸出寬度含補齊的欄位，輸出權重跟輸入詞表分開。「是」和「否」在官方詞表裡的 ID 分別是 95761 和 96994。手算版只有 11 欄，這兩個字改用 ID 9 和 10。為了讓這兩個例子的差異看得出來，我特別把它們的權重設成下方這兩欄。兩張圖永遠用同一張表。</p>
+      <div id="result"></div>
+      <p>算機率時 11 個詞都要放進分母，所以「是」和「否」的機率加起來未必剛好是 1。選最高分，再用 ID 找回文字。這次只預測下一個 token，算到這裡就停。</p>
+    </section>
+    <section id="compare" data-name="換圖對照">
+      <h2>只把勾移一格，答案會變嗎？</h2>
+      <p>兩次的問題、詞表、每一層權重都相同。從左到右讀這張表，你會看到最後那一列經過三次記憶更新、一次回看，最後怎麼變成兩個不同的答案。</p>
+      <div id="comparison"></div>
+      <p>這個實驗能說明圖片資訊確實傳到了輸出。它只用了固定版型的兩個勾選區，沒有教模型辨認任意收據，也不能用這些機率評估官方模型的準確率。</p>
+      <h3>想回頭補哪一段？</h3>
+      <p class="related"><a href="../../vision/backbones/vit/">ViT</a> · <a href="../../foundations/normalization/rmsnorm/">RMSNorm</a> · <a href="../positional-encoding/rope/">RoPE</a> · <a href="../architectures/moe/">MoE</a> · <a href="../core/kv-cache/">KV Cache</a> · <a href="./qwen3/">Qwen3</a></p>
+      <h3>資料從哪裡來？</h3>
+      <ul class="refs">
+        <li>模型大小、層數及專家數見 <a href="https://huggingface.co/Qwen/Qwen3.5-397B-A17B#model-overview">Qwen 官方模型卡</a>和<a href="https://huggingface.co/Qwen/Qwen3.5-397B-A17B/blob/main/config.json">設定檔</a>。</li>
+        <li>像素與中文 ID 可用<a href="https://huggingface.co/Qwen/Qwen3.5-397B-A17B/blob/main/preprocessor_config.json">圖片處理設定</a>和<a href="https://huggingface.co/Qwen/Qwen3.5-397B-A17B/blob/main/tokenizer.json">官方 tokenizer</a>核對。</li>
+        <li>記憶更新見 <a href="https://arxiv.org/abs/2412.06464">Gated Delta Networks 論文</a>。運算順序對照 <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_5_moe/modeling_qwen3_5_moe.py">Transformers 的 Qwen3.5 MoE 實作</a>。</li>
+        <li>要查示範權重和運算，可直接讀<a href="assets/qwen3.5/forward.js">這一頁的計算程式</a>。所有運算都在瀏覽器裡完成。</li>
+      </ul>
+      <footer><a href="#story">回到開頭 ↑</a><a href="../../">回 AI Notes</a></footer>
+    </section>
+  </main>
+</div>
+<div class="sr" role="status" id="status"></div>
+</body>
+</html>
