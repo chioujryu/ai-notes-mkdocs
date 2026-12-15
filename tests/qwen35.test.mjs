@@ -93,6 +93,9 @@ test('逐步驗算講義中列出的每個矩陣乘法、加法與非有限值',
     const {book}=forward(receipt(left));
     for(const {items,title,real} of Object.values(book).flat()){
       assert.ok(real.includes('×'),title);
+      for(const [i,part] of items.entries()) {
+        if(part==='=') assert.ok(!items[i+2] || ['↵','→'].includes(items[i+2]),title+' 必須分行');
+      }
       for (const m of items.filter(Array.isArray)) {
         const x=m[1];
         assert.ok(x.length && x[0].length,title);
@@ -122,6 +125,25 @@ test('逐步驗算講義中列出的每個矩陣乘法、加法與非有限值',
           }));
         }
       }
+    }
+  }
+});
+
+import { productPreview, officialPositions } from '../docs/llm/models/assets/qwen3.5/forward.js';
+test('大矩陣節選保留完整內積，位置和 ID 共用 83 欄',()=>{
+  assert.deepEqual(officialPositions[13],[1,2,1]);
+  assert.deepEqual(officialPositions[72],[1,6,12]);
+  assert.deepEqual(officialPositions[82],[22,22,22]);
+  for(const left of [true,false]){
+    const {book}=forward(receipt(left));
+    const preview=productPreview(book.output.find(line=>line.title==='LM Head'));
+    assert.equal(preview[0][2],'1×4096');
+    assert.equal(preview[2][2],'4096×248320');
+    assert.equal(preview[4][2],'1×248320');
+    for(const line of Object.values(book).flat()){
+      const sample=productPreview(line);
+      if(!sample)continue;
+      close(sample[4][1][0][0],line.items[4][1][0][0]);
     }
   }
 });

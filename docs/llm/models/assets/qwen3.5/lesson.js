@@ -1,4 +1,4 @@
-import { receipt, forward, words, officialIds } from './forward.js';
+import { receipt, forward, words, officialIds, officialPositions, productPreview } from './forward.js';
 import { figure } from './figures.js';
 
 const $ = id=>document.getElementById(id);
@@ -7,7 +7,11 @@ const media=matchMedia('(max-width: 900px)');
 const switches=document.querySelectorAll('[data-case]');
 let trial='A', digits=4, current=-1, showOverview=false;
 const cases={A:forward(receipt(true)),B:forward(receipt(false))};
-const fmt=v=>v===-Infinity?'−∞':Number.isInteger(v)?String(v):v.toFixed(digits).replace(/^-0\.0+$/,(n)=>n.slice(1));
+function fmt(v) {
+  if(v===-Infinity)return '−∞';
+  if(Number.isInteger(v))return String(v);
+  return Math.abs(v)<10**(1-digits)?v.toExponential(2):v.toFixed(digits);
+}
 const pct=v=>(100*v).toFixed(2)+'%';
 const size=x=>x.length+'×'+x[0].length;
 const names={model:'圖 1　模型總圖',vision:'圖 2　視覺編碼',mixers:'圖 3　記憶與回看',moe:'圖 4　專家分工'};
@@ -19,7 +23,9 @@ function showDiagram() {
   $('caption').textContent=names[name];
   $('overview').hidden=!step.dataset.fig;
   $('overview').textContent=showOverview?'看細節':'看總圖';
-  $('now').textContent=step.dataset.name;
+  const stages=['圖像','合流','層 1','層 2','層 3','層 4','輸出'];
+  const group=current<5?0:current<7?1:Math.min(6,2+Math.floor((current-7)/2));
+  $('now').innerHTML=stages.map((s,i)=>'<span'+(i===group?' aria-current="step"':'')+'>'+s+'</span>').join('<i>→</i>');
 }
 function selectStep(i) {
   if(i===current) return;
@@ -31,7 +37,7 @@ function selectStep(i) {
   showDiagram();
 }
 function follow() {
-  const line=media.matches?154:124;
+  const line=media.matches?183:124;
   const i=steps.findLastIndex(s=>s.getBoundingClientRect().top<=line);
   selectStep(Math.max(i,0));
 }
@@ -65,7 +71,16 @@ window.addEventListener('resize',follow);
 
 // Numeric expressions are kept as separate, labelled matrices. The containing
 // expression wraps between operands, never between columns of a matrix.
+let printing=false;
 function matrix(label,x,shape=size(x)) {
+  if(printing && x[0].length>10) {
+    const parts=[];
+    for(let start=0;start<x[0].length;start+=10) {
+      const end=Math.min(start+10,x[0].length);
+      parts.push(matrix(label+' · 第 '+(start+1)+'–'+end+' 欄',x.map(row=>row.slice(start,end)),shape));
+    }
+    return parts.join('');
+  }
   const cells=x.map(row=>row.map(v=>typeof v==='string'?v:fmt(v)));
   const width=Math.max(2,...cells.flat().map(s=>s.length));
   const body=cells.map(row=>row.map(s=>s.padStart(width)).join('  ')).join('\n');
@@ -129,14 +144,24 @@ function renderExamples() {
   $('mark').innerHTML=drawPixels(image,false);
   $('pixelView').innerHTML=inline('手算 · 4×8 像素。虛線切圖塊，實線分左右兩格。','<div class="pixels">'+drawPixels(image,true)+'</div><div class="expr">'+[0,1,2].map(c=>matrix('RGB'[c],image.map(row=>row.map(rgb=>rgb[c])))).join('')+'</div>');
   $('bigPatches').innerHTML=realPatchPreview(image);
+  $('projection').innerHTML=inline('原尺寸練習 · 先只看乘法。兩個 1536 抵消，留下 288 列、1152 欄。',
+    expression(...productPreview(book.patch[0]))+
+    '<p>這裡只示範尺寸，A 和 B 按上面說的重複和平分，跟上一節的實際像素節選分開看。想自己算一遍，就展開本節第一步，看小矩陣裡的每個數。</p>');
   $('visionMap').innerHTML=heat(r.visionAttention,['左1','左2','左3','左4','右1','右2','右3','右4'],'手算 · 每一列在看哪一塊？數字是百分比，色深代表比重大。');
   $('mergeView').innerHTML=inline('手算 · 合併後的兩格',expression(['視覺 token',r.visual]));
   $('vocab').innerHTML=table(['數字',...words.map((_,i)=>i)], [['詞',...words]]);
-  $('fusionView').innerHTML=inline('原模型 · 官方 ID 和位置的節選',
-    expression(['IDs',[[...officialIds.slice(0,2),'…',...officialIds.slice(72,76),'…',officialIds[82]]],'1×83'],
-    ['時間、高、寬',[[0,1,1,'…',1,13,'…',22],[0,1,1,'…',6,13,'…',22],[0,1,2,'…',12,13,'…',22]],'3×83']))+
+  const sample=[0,1,2,null,72,73,null,82];
+  const positions=[0,1,2].map(c=>officialPositions.map(pos=>pos[c]));
+  $('fusionView').innerHTML=inline('原模型 · 兩張表選同樣的欄，看圖塊位置怎麼變。',
+    '<div class="expr">'+broad('IDs',[officialIds],[0],sample)+broad('時間、高、寬',positions,[0,1,2],sample)+'</div>')+
     inline('手算 · 對照第 2、3 列和剛剛的兩格',expression(['X₀',r.fused],['位置',r.positions]));
   const s=layers[0].states[0];
+  const update=book.gdn1.find(row=>row.title.startsWith('頭 1 · 第 3 列')).items;
+  const correction=update.find(item=>item[0]==='δ')[1][0][1];
+  $('workedDelta').innerHTML=inline('手算 · 現在讀到右格。第一頭會怎麼改之前記下的值？',
+    expression(...update)+'<p>看 δ 的第二個數，現在是 <b>'+fmt(correction)+'</b>。'+
+    (correction>0?'舊預測偏低，要往上補。':'舊預測偏高，要往下修。')+
+    '切換收據再看一次，連正負號都會改變。</p>');
   $('memory').innerHTML=inline('手算 · 第一頭，讀到左格和右格時的記憶',expression(['圖始之後',s[0]],'→',['左格之後',s[1]],'→',['右格之後',s[2]]))+
     heat(s.at(-1),['1','2'],'手算 · 讀完十列後的記憶。橫列是 K 的兩個特徵，直欄是 V 的兩個特徵。顏色越深，數值離零越遠。',false);
   layers.forEach((l,i)=>{$('router'+(i+1)).innerHTML=routing(l);});
@@ -160,15 +185,20 @@ function renderExamples() {
 }
 
 // A chapter can stay closed until the student needs the full numerical trail.
+function calculation(line) {
+  const preview=productPreview(line);
+  const example=preview?'<div class="example"><b>原尺寸練習 · 示意值</b><p>左表重複、右表平分。省略號裡的數也有乘進去。這不是官方權重。</p>'+expression(...preview)+'</div>':'';
+  return example+'<p><b>手算</b>　'+line.rule+'</p>'+expression(...line.items);
+}
 function fillTrail(container,key) {
   const trace=cases[trial].book[key];
-  const stamp=trial+digits;
+  const stamp=trial+digits+printing;
   if(container.dataset.version===stamp)return;
   const opened=new Set([...container.querySelectorAll('details[open]')].map(d=>d.dataset.idx));
   container.innerHTML=trace.map((line,i)=>
     `<details class="calculation" data-idx="${i}" ${opened.has(String(i))?'open':''}>
       <summary><span>${i+1}　${line.title}</span><small>原模型　${line.real}</small></summary>
-      <div><p>${line.rule}</p>${expression(...line.items)}</div>
+      <div>${calculation(line)}</div>
     </details>`).join('');
   container.dataset.version=stamp;
 }
@@ -216,9 +246,14 @@ function expandAll(yes) {
 function retainSpot(action) {
   const anchor=steps[current]||steps[0];
   const offset=anchor.getBoundingClientRect().top;
+  const restore=()=>{
+    const delta=anchor.getBoundingClientRect().top-offset;
+    if(Math.abs(delta)>1)window.scrollBy(0,delta);
+    follow();
+  };
   action();
-  window.scrollBy(0,anchor.getBoundingClientRect().top-offset);
-  follow();
+  restore();
+  requestAnimationFrame(restore);
 }
 function redraw() {
   retainSpot(()=>{
@@ -238,13 +273,16 @@ switches.forEach(button=>button.onclick=()=>{
 
 let printState;
 window.addEventListener('beforeprint',()=>{
+  printing=true;
   printState=new Set(document.querySelectorAll('details[open]'));
   expandAll(true);
   for(const s of steps) s.insertAdjacentHTML('afterbegin','<div class="print-diagram">'+figure(s.dataset.fig||'model',s.id)+'</div>');
 });
 window.addEventListener('afterprint',()=>{
+  printing=false;
   document.querySelectorAll('.print-diagram').forEach(d=>d.remove());
   document.querySelectorAll('details').forEach(d=>{d.open=printState.has(d);});
+  redraw();
   reflectAll();
 });
 prepare();

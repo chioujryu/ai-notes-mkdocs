@@ -3,6 +3,10 @@
 export const words = ['〈圖始〉','〈圖〉','〈圖終〉','這張','收據','已付款','嗎','？','答：','是','否'];
 export const ids = [0,1,1,2,3,4,5,6,7,8];
 export const officialIds = [248053,...Array(72).fill(248056),248054,138031,96150,99717,96221,100861,102897,10992,96517,4960];
+export const officialPositions = officialIds.map((id,i)=>{
+  if(id===248056) return [1,1+Math.floor((i-1)/12),1+(i-1)%12];
+  return Array(3).fill(i===0?0:i-60);
+});
 
 const seq = (n, f) => Array.from({length:n}, (_,i) => f(i));
 const grid = (m,n,f) => seq(m, i => seq(n,j => f(i,j)));
@@ -15,6 +19,34 @@ const mul = (x,y) => map(x,(v,i,j) => v*y[i][j]);
 const scale = (x,c) => map(x,v => v*c);
 const cat = (...xs) => xs[0].map((_,i) => xs.flatMap(x => x[i]));
 const sub = (x,start,n) => x.map(r => r.slice(start,start+n));
+
+// Show a dot product at checkpoint dimensions without allocating a billion weights.
+// Repeat the small matrices, sharing each coefficient across its copies along K.
+// The viewer sees a few entries, but every displayed output sums all K terms.
+export function productPreview({real,items}) {
+  if(items[1]!=='·'||items[0][0]==='one-hot') return null;
+  const match=/^(m|\d+)×(\d+) · (\d+)×(\d+) →/.exec(real);
+  if(!match)return null;
+  const a=items[0][1], b=items[2][1];
+  const m=match[1]==='m'?a.length:Number(match[1]), k=Number(match[2]), n=Number(match[4]);
+  if(k!==Number(match[3])||k<b.length) throw Error('原尺寸內積維度不符');
+  const left=(i,j)=>a[i%a.length][j%b.length];
+  function right(i,j) {
+    const source=i%b.length;
+    const copies=1+Math.floor((k-1-source)/b.length);
+    return b[source][j%b[0].length]/copies;
+  }
+  function value(i,j) {
+    let acc=0;
+    for(let p=0;p<k;p++) acc+=left(i,p)*right(p,j);
+    return acc;
+  }
+  const indices=l=>l>4?[0,1,null,l-1]:seq(l,i=>i);
+  const sample=(name,r,c,f)=>[name,indices(r).map(i=>indices(c).map(j=>
+    i===null?(j===null?'⋱':'⋮'):j===null?'…':f(i,j)
+  )),r+'×'+c];
+  return [sample('A',m,k,left),'·',sample('B',k,n,right),'=',sample('C',m,n,value)];
+}
 function mm(x,w) {
   if (x[0].length !== w.length) throw new Error('矩陣內側維度不同');
   const columns = tr(w);
@@ -68,8 +100,8 @@ function norm(log,title,real,x,mode='rms') {
   log(title+' · 算分母',real,(l2?'加總平方值':'取平方值的平均')+'，加 0.000001，再開根號。',['平方',squares],'→',[l2?'平方和':'平均平方',s],'→',['分母',den]);
   return log(title+' · 除以分母',real,l2?'每個向量都除以自己的長度。':ln?'用 γ = 1、偏置 = 0。':'用有效倍率 γ = 1，讓你看清楚正規化的效果。',
     [ln?'X−μ':'X',centered],'÷',['分母',den],
-    ...(!l2?['=',['標準化',y],'⊙',['γ',gain]]:[]),
-    ...(ln?['=',['縮放後',y],'+',['偏置',bias]]:[]),'=',['Y',y]);
+    ...(!l2?['=',['標準化',y],'↵',['標準化',y],'⊙',['γ',gain]]:[]),
+    ...(ln?['=',['縮放後',y],'↵',['縮放後',y],'+',['偏置',bias]]:[]),'=',['Y',y]);
 }
 
 function softmax(log,title,real,x) {
@@ -199,7 +231,8 @@ function deltaNet(log,x,seed) {
         '① 舊記憶先打折。② 用 k 讀舊值，拿 v 減掉它。③ 只寫入 β 比例的差，再用 q 讀新記憶。',
         ['α',[[alpha[t][h]]]],'×',['S 舊',s],'=',['S 折後',before],'↵',
         ['k',[k[t]]],'·',['S 折後',before],'=',['預測',old],'↵',
-        ['v',[v[t]]],'−',['預測',old],'=',['差',diff],'×',['β',[[beta[t][h]]]],'=',['δ',delta],'↵',
+        ['v',[v[t]]],'−',['預測',old],'=',['差',diff],'↵',
+        ['差',diff],'×',['β',[[beta[t][h]]]],'=',['δ',delta],'↵',
         ['kᵀ',tr([k[t]])],'·',['δ',delta],'=',['改動',change],'↵',
         ['S 折後',before],'+',['改動',change],'=',['S 新',updated],'↵',
         ['q',[row]],'·',['S 新',updated],'=',['讀出',read]);
@@ -261,7 +294,7 @@ function experts(log,u,seed) {
     const w=seed+10+3*e;
     const a=project(log,name+' · gate',real,rows,weights(4,3,w,.56));
     const b=project(log,name+' · up',real,rows,weights(4,3,w+1,.53));
-    const mix=log(name+' · SwiGLU',size+'×1024','先讓 gate 做 SiLU，再和 up 逐項相乘。',['gate',a],'⊙',['σ(gate)',map(a,sigmoid)],'=', ['SiLU',map(a,silu)],'⊙',['up',b],'=',['中間值',mul(map(a,silu),b)]);
+    const mix=log(name+' · SwiGLU',size+'×1024','先讓 gate 做 SiLU，再和 up 逐項相乘。',['gate',a],'⊙',['σ(gate)',map(a,sigmoid)],'=', ['SiLU',map(a,silu)],'↵',['SiLU',map(a,silu)],'⊙',['up',b],'=',['中間值',mul(map(a,silu),b)]);
     const result=project(log,name+' · down',size+'×1024 · 1024×4096 → '+size+'×4096',mix,weights(3,4,w+2,.5));
     const weighted=log(name+' · 乘上分配比例',size+'×4096','每一列乘上自己分到的權重。',['專家輸出',result],'⊙',['比例',factors],'=',['貢獻',map(result,(v,i)=>v*factors[i][0])]);
     if (e===3) common=weighted;

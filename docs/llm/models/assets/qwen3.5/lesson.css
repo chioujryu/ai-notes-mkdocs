@@ -1,5 +1,6 @@
-:root{--ink:#182e43;--accent:#174c92;--muted:#506679;--rule:#d6e0e7;--teal:#10615e;--paper:#f4f8fa;--bar:60px;--offset:84px;font-family:"Segoe UI","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;color:var(--ink);font-size:17px;line-height:1.84;scroll-padding-top:var(--offset);font-variant-numeric:tabular-nums;scrollbar-color:#8da3b4 #eef3f6}
+:root{--ink:#182e43;--accent:#174c92;--muted:#506679;--rule:#d6e0e7;--teal:#10615e;--paper:#f4f8fa;--bar:60px;--offset:84px;font-family:"Segoe UI","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;color:var(--ink);font-size:17px;line-height:1.84;font-variant-numeric:tabular-nums;scrollbar-color:#8da3b4 #eef3f6}
 *{box-sizing:border-box}
+html{overflow-anchor:none}
 body,figure,h1,h2,h3,ul{margin:0}
 a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
 a:hover{text-decoration-thickness:2px}
@@ -35,7 +36,8 @@ aside{position:sticky;top:var(--offset);min-width:0;font-size:15px}
 #overview{font-size:14px;border:0;color:var(--accent);font-weight:600}
 #now,.print-diagram,#reveal{display:none}
 main{min-width:0;max-width:790px}
-section{padding:36px 0 44px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;scroll-margin-top:-12px}
+section{padding:36px 0 44px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;scroll-margin-top:calc(var(--offset) - 12px)}
+main :is(summary,button,a,.calculation){scroll-margin-top:var(--offset)}
 section:last-child{border:0}
 h1,h2,h3{line-height:1.4;text-wrap:balance}
 h1{font-size:2.08rem;letter-spacing:-.03em}
@@ -90,13 +92,14 @@ summary{cursor:pointer}
 .trail[open]>summary,.trail>summary:hover,summary:focus-visible{background:#edf4fb}
 .trail-controls{padding:10px 16px;gap:12px}
 .trail-controls button{white-space:nowrap}
-.calculation{border-top:1px solid var(--rule);font-size:1rem;content-visibility:auto;contain-intrinsic-size:auto 56px}
+.calculation{border-top:1px solid var(--rule);font-size:1rem}
 .calculation summary{padding:11px 17px;line-height:1.65}
 .calculation summary span{font-size:.92rem;font-weight:600}
 .calculation summary small{display:block;font-size:.82rem;color:var(--muted);margin-left:1.45em}
 .calculation summary:hover,.calculation[open] summary{background:#f2f8f7;color:var(--teal)}
 .calculation>div{padding:5px 16px 18px}
 .calculation p{font-size:.93rem;margin:.55em 0}
+.example{background:#f1f6f9;padding:14px;margin:10px 0 16px;font-size:.9rem}
 .expr{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-start;padding:8px 1px 10px;font-family:Consolas,"Liberation Mono",monospace;font-size:14px;line-height:1.66}
 .expr i{font:600 1.12rem Georgia,serif;color:var(--muted)}
 .operand{display:grid;justify-items:start;gap:4px;flex:none;padding-bottom:5px}
@@ -111,17 +114,21 @@ summary{cursor:pointer}
 footer{margin:3em 0 0;padding-top:1em;border-top:1px solid var(--rule)}
 @media(max-width:1050px){.layout{gap:28px}h1{font-size:1.8rem}.slip-demo{padding:24px 18px;gap:18px}.slip{padding:18px 12px}}
 @media(max-width:900px){
-  :root{--offset:130px;--bar:55px;font-size:16px}
+  :root{--offset:160px;--bar:55px;font-size:16px}
   .layout{display:block;width:min(92%,720px)}
   aside{top:var(--bar);z-index:3;background:white;padding:9px 0;border-bottom:1px solid var(--rule)}
-  #drawing{display:none;max-height:calc(100dvh - 134px);overflow:auto}
+  #drawing{display:none;position:absolute;top:100%;left:0;width:100%;margin:0;padding:8px 4px;max-height:calc(100dvh - 164px);background:white;overflow:auto;box-shadow:0 10px 14px #0001}
   #drawing.open{display:block}
+  #now{display:flex;align-items:center;justify-content:space-between;margin:7px auto 0;color:#465f73;max-width:490px;font-size:13px}
+  #now i{font-style:normal}
+  #now span{padding:0 3px;border-radius:3px}
+  #now [aria-current]{color:#813809;background:#ffedc9;box-shadow:inset 0 0 0 1px #bb5608;font-weight:700}
   #diagram{max-width:min(360px,100%,calc((100dvh - 190px) * .76596))}
   #reveal{display:inline-block;font-weight:600;padding:6px 12px}
   .pager button,.pager select,nav button,nav select{min-height:44px}
   .pager button{min-width:44px}
   .crumb{display:none}
-  section{padding:26px 0 36px;scroll-margin-top:0}
+  section{padding:26px 0 36px;scroll-margin-top:var(--offset)}
   .slip-demo{padding:24px}
   #jump{font-size:16px}
 }
@@ -162,7 +169,7 @@ footer{margin:3em 0 0;padding-top:1em;border-top:1px solid var(--rule)}
   .expr{font-size:7pt;display:block}
   .operand{display:inline-grid;vertical-align:middle;max-width:100%;padding:3px}
   .operand b,.operand small{font-size:8pt}
-  .bracket{white-space:pre-wrap;max-width:100%;overflow-wrap:anywhere}
+  .bracket{white-space:pre}
   .expr i{display:inline-block;margin-inline:5px}
   .numerical,table{break-inside:avoid}
   body{print-color-adjust:exact;-webkit-print-color-adjust:exact}
