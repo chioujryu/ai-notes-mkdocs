@@ -2,7 +2,7 @@ import {events,route,mountStory} from './story.js';
 import {figure,titles} from './figures.js';
 import {forward,source,verifiedPlan} from './model.js';
 import {temporal} from './temporal.js';
-import {stepsFor,workbook,fmt} from './workbook.js';
+import {stepsFor,targetIndex,workbook,fmt} from './workbook.js';
 
 const $=id=>document.getElementById(id);
 const sections=Array.from(document.querySelectorAll('main section'));
@@ -10,10 +10,12 @@ const compact=matchMedia('(max-width: 920px)');
 const pct=x=>(x*100).toFixed(2)+'%';
 let branch='A', digits=4, current=-1, overview=false, traceKey='';
 const pages={}, goals=document.querySelectorAll('[data-goal]');
-const cut=events.map((_,i)=>forward('4B','A',i));
-const extract=cut[2];
+const extract=forward('4B');
+let selectedClip=extract;
 const plans={A:verifiedPlan(extract.token,'A'),B:verifiedPlan(extract.token,'B')};
-const proposal=temporal(cut.map(r=>r.last[0]),events);
+// Keep only seven feature rows. Recreate an individual trace when it is requested.
+const hidden=events.map((_,i)=>(i===2?extract:forward('4B','A',i)).last[0]);
+const proposal=temporal(hidden,events);
 const heading=s=>s.dataset.name;
 const clock=t=>[Math.floor(t/60),t%60].map(v=>String(v).padStart(2,'0')).join(':');
 const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -89,13 +91,18 @@ function setUpCalculations(){
   const choose=document.createElement('select');
   choose.setAttribute('aria-label','選擇要核對的片段');
   choose.innerHTML=events.map(e=>`<option>${e.id}　${e.title}</option>`).join('');
+  choose.selectedIndex=2;
   clip.before(choose);
   for(const el of document.querySelectorAll('[data-calc]')){
     const key=el.dataset.calc;
-    const groups=()=>stepsFor(key,key==='clip'?cut[choose.selectedIndex]:extract,plans[branch],proposal);
+    const groups=()=>stepsFor(key,key==='clip'?selectedClip:extract,plans[branch],proposal);
     pages[key]=workbook(el,groups,()=>digits,()=>{follow();draw();});
   }
-  choose.onchange=()=>{pages.clip();draw();};
+  choose.onchange=()=>{
+    selectedClip=choose.selectedIndex===2?extract:forward('4B','A',choose.selectedIndex);
+    pages.clip();
+    draw();
+  };
   $('digits').onchange=()=>keepPlace(()=>{
     digits=Number($('digits').value);
     Object.values(pages).forEach(paint=>paint());
@@ -107,12 +114,17 @@ function toggleDrawing(on){
   $('reveal').setAttribute('aria-expanded',String(on));
   $('reveal').textContent=on?'收圖':'看圖';
 }
+function currentBook(){
+  const step=sections[current];
+  return step.querySelector(traceKey&&step.id==='feature'?'[data-calc="clip"]':'[data-calc]');
+}
 function draw(){
   const step=sections[current], nested=traceKey&&!overview;
   const active=nested?traceKey:step.id;
   const target=$(active);
   const name=overview?'overview':target.dataset.fig||'overview';
-  const graphic=figure(name,active,branch,nested&&step.id==='planner');
+  const layer=Number(currentBook()?.dataset.layer)||4;
+  const graphic=figure(name,active,branch,nested&&step.id==='planner',layer);
   $('diagram').innerHTML=graphic;
   $('caption').textContent=(nested?(step.id==='planner'?'9B · ':'4B · '):'')+titles[name];
   $('overview').hidden=!step.dataset.fig&&!traceKey;
@@ -163,16 +175,26 @@ function navigation(){
     if(!a)return;
     e.preventDefault();
     const to=a.dataset.target;
+    const layer=Number(currentBook()?.dataset.layer);
     if(traceKey&&!overview){
       const key=sections[current].id==='planner'?'planner':'clip';
       const select=sections[current].querySelector('[data-calc="'+key+'"] .group');
-      const grouped=stepsFor(key,extract,plans[branch],proposal);
-      const i=grouped.findIndex(g=>g.key===to);
+      const grouped=stepsFor(key,selectedClip,plans[branch],proposal);
+      const i=targetIndex(grouped,to,layer);
       if(select&&i>=0){
         if(to!==traceKey){select.selectedIndex=i;select.dispatchEvent(new Event('change'));}
         toggleDrawing(false);
         select.closest('[data-calc]').scrollIntoView();
         return;
+      }
+    }
+    if(!overview&&['ffn','gated','memory','delta'].includes(to)&&to!==sections[current].id){
+      const select=$(to).querySelector('.group');
+      const groups=stepsFor(to,extract,plans[branch],proposal);
+      const index=targetIndex(groups,to,layer);
+      if(index>=0&&index!==select.selectedIndex){
+        select.selectedIndex=index;
+        select.dispatchEvent(new Event('change'));
       }
     }
     jump(sections.findIndex(s=>s.id===to));

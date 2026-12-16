@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {figure} from '../docs/deepop-research/assets/figures.js';
-import {stepsFor} from '../docs/deepop-research/assets/workbook.js';
+import {stepsFor, targetIndex} from '../docs/deepop-research/assets/workbook.js';
 import {forward, features, verifiedPlan} from '../docs/deepop-research/assets/model.js';
 import {events, route} from '../docs/deepop-research/assets/story.js';
 import {temporal} from '../docs/deepop-research/assets/temporal.js';
@@ -45,4 +45,19 @@ test('內文章節、圖上錨點與各組推導能彼此導覽',()=>{
 });
 test('4B 的分數沒有通過字幕與畫面核對就不能交給 9B',()=>{
   assert.throws(()=>verifiedPlan('8','A'),/S31/);
+});
+test('回查某層的運算，圖上的前饋、注意力和記憶都留在同一層',()=>{
+  const e=forward('4B'), p=forward('9B');
+  for(const key of ['planner','clip']){
+    const groups=stepsFor(key,e,p,{book:{}});
+    for(let layer=1;layer<=32;layer++){
+      const mixer=layer%4?'delta':'gated';
+      const index=targetIndex(groups,'ffn',layer);
+      assert.equal(groups[index].layer,layer);
+      assert.equal(groups[targetIndex(groups,mixer,layer)].layer,layer);
+      if(layer%4)assert.equal(groups[targetIndex(groups,'memory',layer)].layer,layer);
+      const svg=figure('attention','ffn','A',key==='planner',layer);
+      assert.ok(svg.includes('data-target="'+mixer+'"'));
+    }
+  }
 });

@@ -168,7 +168,7 @@
       <div class="formula">H [7 × 2560] · W [2560 × 512] + b [1 × 512]<br>＋ T [7 × 3] · W時間 [3 × 512] = X₀ [7 × 512]</div>
       <p>原片 520 秒。E03 用 [194, 199, 5] ÷ 520，讓模型知道它在哪裡、佔多久。下方七列由同一個 4B 小模型逐段算出，可回查每段的輸入和中間值。</p>
       <div data-calc="feature"></div>
-      <details id="clipTrace"><summary>回查任一片段的 4B 計算</summary><div data-calc="clip"></div></details>
+      <details id="clipTrace"><summary>回查任一片段的 4B 計算</summary><p>選一段看它的兩幀教學色格和摘要詞怎麼算成 H 的一列。原尺寸欄統一以 E03 的 30 秒視窗示範，換成不同長度的逐字稿時，實際序列長度也會改變。</p><div data-calc="clip"></div></details>
     </section>
     <section id="encoder" data-name="雙向時序編碼" data-fig="temporal">
       <h2>剪輯師可以先看結局</h2>

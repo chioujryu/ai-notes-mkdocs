@@ -7,7 +7,7 @@ const labels={pixels:'像素與切塊',patch:'投影與位置',vit:'ViT',merge:'
 function modelGroups(run){
   const groups=[];
   function add(key,lines,i){
-    groups.push({key,title:(i?'第 '+i+' 層 · ':'')+labels[key],lines});
+    groups.push({key,layer:i,title:(i?'第 '+i+' 層 · ':'')+labels[key],lines});
   }
   add('pixels',run.book.pixels);
   add('patch',run.book.patch);
@@ -24,8 +24,19 @@ export function stepsFor(key,extractor,planner,proposed){
   if(key in proposed.book)return [{key,title:labels[key],lines:proposed.book[key]}];
   if(key==='planner')return modelGroups(planner).slice(0,-1);
   if(key==='choice')return modelGroups(planner).slice(-1);
-  if(key==='clip')return modelGroups(extractor);
+  if(key==='clip'){
+    const groups=modelGroups(extractor);
+    const last=groups.at(-1);
+    last.title='取末位置向量';
+    last.lines=last.lines.slice(0,last.lines.findIndex(l=>l.title==='取最後一個輸入位置')+1);
+    return groups;
+  }
   return modelGroups(extractor).filter(g=>g.key===key);
+}
+
+export function targetIndex(groups,key,layer){
+  const match=groups.findIndex(g=>g.key===key&&g.layer===layer);
+  return match>=0?match:groups.findIndex(g=>g.key===key);
 }
 
 export function fmt(value,digits){
@@ -83,6 +94,7 @@ export function workbook(el,readGroups,readDigits,changed){
       lineHTML(lines[index],index,readDigits());
     el.querySelectorAll('.sample').forEach((d,i)=>d.open=!!opened[i]);
     el.dataset.stage=page.key;
+    el.dataset.layer=page.layer||'';
   }
   function select(i){
     index=i;

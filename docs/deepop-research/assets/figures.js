@@ -2,7 +2,7 @@ export const titles = {
   overview: '圖 1　從原片到互動故事',
   vision: '圖 2　影片編碼與圖文交錯',
   delta: '圖 3　Gated DeltaNet',
-  attention: '圖 4　門控注意力與前饋網路',
+  attention: '圖 4　注意力與前饋網路',
   temporal: '圖 5　時序編碼與剪輯預測',
   paths: '圖 6　選擇與合流'
 };
@@ -154,10 +154,14 @@ function delta({ arrow, down, block, svg }, branch, planner) {
     down(161, 450, 464) + operator(161, 474, '+') + text(87, 474, '加回 X', 13));
 }
 
-function attention({ arrow, down, block, svg }) {
-  return svg('完整注意力先做因果遮罩，再用輸出閘調整每一欄。加回殘差後進入有兩路投影的 SwiGLU，最後再次加回殘差。',
-    box(170, 4, 284, 26, white, 'X　·　每組的第 4 層') +
+function attention({ arrow, down, block, svg }, branch, planner, layer) {
+  const linear=layer%4!==0;
+  return svg('這層使用'+(linear?'遞迴記憶':'完整注意力')+'。加回殘差後進入有兩路投影的 SwiGLU，最後再次加回殘差。',
+    box(170, 4, 284, 26, white, 'X　·　語言解碼器第 '+layer+' 層') +
     arrow('M312 17H335V295H181') + down(170, 30, 43) +
+    (linear ? block('delta',163,43,310,93,blue,'Gated DeltaNet','RMSNorm → 投影 → 因果卷積') +
+      down(163,136,151) +
+      block('memory',163,151,310,124,green,'衰減、寫入與讀出','正規化 → 輸出閘 → 投影') :
     block('gated', 163, 43, 310, 232, paper, 'RMSNorm → 分頭投影', '',
       arrow('M163 68H115v12') + arrow('M163 68H262v12') +
       box(115, 81, 190, 44, blue, '16 Q 頭、4 KV 頭', 'Q/K 正規化 ＋ M-RoPE') +
@@ -166,7 +170,7 @@ function attention({ arrow, down, block, svg }) {
       box(115, 139, 190, 47, blue, 'QKᵀ / 16 ＋ 因果遮罩', 'P = Softmax(分數)') +
       down(115, 186, 199) + box(115, 199, 116, 25, blue, 'P · V') +
       arrow('M173 211H251') + down(262, 125, 201) + operator(262, 211, '⊙') +
-      down(262, 221, 236) + box(163, 236, 260, 27, blue, '合併各頭 → 輸出投影')) +
+      down(262, 221, 236) + box(163, 236, 260, 27, blue, '合併各頭 → 輸出投影'))) +
     down(170, 275, 285) + operator(170, 295, '+') +
     text(95, 295, '殘差 U', 13) +
     arrow('M170 305v7H335V474H181') + down(170, 305, 323) +
@@ -181,7 +185,7 @@ function attention({ arrow, down, block, svg }) {
 
 function temporal({ arrow, down, block, svg }) {
   const events = Array.from({length:7}, (_, i) => box(38+i*44, 5, 39, 28, white, 'E0'+(i+1))).join('');
-  return svg('研究提案讀出七個片段的最後一個有效輸入向量，加上時間資訊後做雙向注意力。三個預測頭同時讀取上下文向量，交給規則搜尋。',
+  return svg('研究提案讀出七個片段的最後一個有效輸入向量，加上時間資訊後做雙向注意力。三個預測頭同時讀取上下文向量。切點與角色交給編輯核對，接續機率用於搜尋路徑。',
     events + down(170, 33, 47) +
     block('feature', 170, 47, 316, 127, paper, '凍結 Qwen3.5-4B', '',
       box(92, 76, 143, 36, blue, '末位置向量 H', '7 × 2,560') +
@@ -197,8 +201,9 @@ function temporal({ arrow, down, block, svg }) {
     block('role', 170, 304, 102, 65, green, '敘事角色', '7 × 7') +
     block('compatibility', 280, 304, 102, 65, green, '有向配對', '7 × 7') +
     down(60, 369, 388) + down(170, 369, 388) + down(280, 369, 388) +
-    block('search', 170, 388, 316, 42, paper, '遮掉非法接續 → 搜尋可行路徑') +
-    down(170, 430, 445) + box(170, 445, 316, 40, blue, '故事編排　·　Qwen3.5-9B'));
+    box(115, 388, 211, 42, white, '交給編輯核對') +
+    block('search', 280, 388, 102, 42, paper, '遮罩與搜尋') +
+    down(280, 430, 445) + box(170, 445, 316, 40, blue, '沿用原片切點　·　兩條 40 秒路徑'));
 }
 
 function paths({ arrow, down, block, svg }, branch) {
@@ -223,6 +228,6 @@ function paths({ arrow, down, block, svg }, branch) {
 }
 
 const figures = { overview, vision, delta, attention, temporal, paths };
-export function figure(name, key, branch = 'A', planner = false) {
-  return figures[name](canvas(name, key), branch, planner);
+export function figure(name, key, branch = 'A', planner = false, layer = 4) {
+  return figures[name](canvas(name, key), branch, planner, layer);
 }

@@ -186,7 +186,7 @@ function moves(step, choice) {
 }
 
 function timeline(clips, step, choice) {
-  const labels = ['開場','規則','打分',choice ? choice + ' 路':'分支','合流','結尾'];
+  const labels = ['從頭看','規則','打分',choice ? choice + ' 路':'分支','合流','結尾'];
   return clips.map((clip,i) => `<button type="button" data-step="${i}"
     ${i===step?'aria-current="step"':''} ${i<step?'class="played"':''}
     ${!choice && i>2?'disabled':''}>${labels[i]}<small>${clock(clip.from)}</small></button>`).join('');
