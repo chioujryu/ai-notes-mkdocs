@@ -89,8 +89,9 @@ function tang() {
 }
 
 // Number in a detail node points to its first equation in the workbook.
-function zoom(id){
+function zoom(id,index){
   const module=(line,x,y,title,dim,color='blue',w=185)=>node(id,x,y,w,title,dim,color,line);
+  const frame=Math.floor(Math.max(0,index-1)/2);
   if(id==='a-gate') return {
     title:'圖 2a　門控殘差運動提示',height:526,
     nodes:[node('a-motion',236,38,176,'原始差分 D','1 × 288 × 512','ink'),
@@ -159,19 +160,18 @@ function zoom(id){
       node('b-patch',146,150,192,'Patch + Position','1728 × 256','purple'),
       node('b-attn1',146,242,192,'Transformer × 4','1728 × 256','purple'),
       module(0,146,333,'1×1 投影','256 × 18 × 32'),
-      module(1,146,434,'PixelShuffle','每幀 288 × 512','mint'),
-      module(2,359,434,'σ(Z′ + Δ)','3 × 288 × 512','ink',178)],
+      module(1+2*frame,146,434,'PixelShuffle','第 '+(frame+1)+' 幀 · 288 × 512','mint'),
+      module(2+2*frame,359,434,'σ(Z′ + Δ)','3 × 288 × 512','ink',178)],
     paths:['M233 68V84H146V115','M146 176V207','M146 268V298','M146 359V399','M242 434H265','M329 42H359V399'],
     extra:label(378,297,'Z′','small')+label(257,421,'Δ','small')
   };
 }
 
 export function figure(id,index=0,detail=false) {
-  const expanded=zoom(id);
+  const expanded=zoom(id,index);
   const chart=(detail&&expanded)||(id.startsWith('a-')?nycu():id.startsWith('b-')?tang():overview());
   const nodes=chart.nodes.filter(n=>n.id===id);
-  const part=id==='b-head' && index>0 ? 1+(index-1)%2 : index;
-  const current=nodes.filter(n=>n.line===undefined||n.line<=part)
+  const current=nodes.filter(n=>n.line===undefined||n.line<=index)
     .sort((a,b)=>a.line-b.line).at(-1)||nodes[0];
   const svg=`<svg viewBox="0 0 480 ${chart.height}" role="group" aria-label="${chart.title}">
     <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#49637a"/></marker></defs>

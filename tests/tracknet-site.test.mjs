@@ -26,6 +26,11 @@ test('從每一節回看模型圖，總圖與放大圖都能指出本節和相�
       const {svg}=figure(id,i,detail);
       const links=Array.from(svg.matchAll(/<a href="#([^"]+)"([^>]*)>/g));
       assert.deepEqual(links.filter(m=>m[2].includes('aria-current="step"')).map(m=>m[1]),[id]);
+      if(detail && id==='b-head' && i>0){
+        const first=1+2*Math.floor((i-1)/2);
+        const pair=links.map(m=>m[2].match(/data-line="(\d+)"/)).filter(Boolean).map(m=>+m[1]);
+        assert.deepEqual(pair,[0,first,first+1],'熱圖和 PixelShuffle 要留在同一幀');
+      }
       for(const [,target,attrs] of links) {
         assert.ok(ids.includes(target),target);
         const n=attrs.match(/data-line="(\d+)"/);

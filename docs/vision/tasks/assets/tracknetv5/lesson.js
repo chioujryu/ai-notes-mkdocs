@@ -4,7 +4,7 @@ import {tang} from './tang.js';
 import {decode} from './decode.js';
 import {mountBook} from './workbook.js';
 import {figure} from './figures.js';
-import {illustrations,fullSize} from './visuals.js';
+import {illustrations,fullSize,heatPrecision} from './visuals.js';
 
 const {frames,background}=rally();
 const a=nycu(frames,background), b=tang(frames.slice(1,4));
@@ -17,7 +17,12 @@ function centers(model,version,offset) {
   });
 }
 illustrations(frames,a,b,centers(a,'a',1),centers(b,'b',2));
-fullSize(frames[2],4);
+function updateNumbers(){
+  const precision=Number(document.getElementById('precision').value);
+  fullSize(frames[2],precision);
+  heatPrecision(precision);
+}
+updateNumbers();
 
 const get=id=>document.getElementById(id);
 const sections=[...document.querySelectorAll('main section')];
@@ -85,7 +90,7 @@ get('precision').onchange=()=>{
   const anchor=()=>current&&current.current().getBoundingClientRect().top<innerHeight?current.current():section;
   const prev=anchor(), top=prev.getBoundingClientRect().top;
   const keepLine=prev!==section;
-  fullSize(frames[2],Number(get('precision').value));
+  updateNumbers();
   Object.values(books).forEach(b=>b.render());
   scrollBy(0,(keepLine?current.current():section).getBoundingClientRect().top-top);
   track();

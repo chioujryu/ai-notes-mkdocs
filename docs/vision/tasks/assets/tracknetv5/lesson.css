@@ -174,7 +174,7 @@ pre::after{left:auto;right:0;border:1.6px solid #315e7c;border-left:none}
   h1 span{font-size:1.36rem}
   h2{font-size:1.4rem}
   section{padding:38px 0}
-  .strip{gap:5px}
+  .strip{gap:10px 5px;grid-template-columns:repeat(auto-fit,minmax(88px,1fr))}
   .strip b{font-size:13px}
   .strip span{font-size:12px;line-height:1.45}
   figcaption{font-size:13px}

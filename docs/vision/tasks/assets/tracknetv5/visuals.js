@@ -11,7 +11,9 @@ function heat(p) {
 function tile(map,title,mark=false) {
   const cells=map.flatMap((row,y)=>row.map((p,x)=>{
     const color=Array.isArray(p)?rgb(p):heat(p);
-    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${color}"><title>(${x}, ${y})　${Array.isArray(p)?p.join(', '):p.toFixed(6)}</title></rect>`;
+    const tip=Array.isArray(p)?'<title>('+x+', '+y+')　'+p.join(', ')+'</title>':
+      '<title data-value="'+p+'" data-at="('+x+', '+y+')　"></title>';
+    return `<rect x="${x}" y="${y}" width="1" height="1" fill="${color}">${tip}</rect>`;
   }));
   return `<svg role="img" aria-label="${title}" viewBox="0 0 8 8">
     <g stroke="#ffffff" stroke-opacity=".23" stroke-width=".035">${cells.join('')}</g>
@@ -85,8 +87,14 @@ export function fullSize(frame,digits) {
 
 function strip(id,maps,names,crop=false) {
   get(id).innerHTML=`<figure><div class="strip" style="--count:${maps.length}">${maps.map((m,i)=>
-    `<div>${tile(m,names[i],true)}<b>${names[i]}</b><span>${crop?m[3][3].join(' '):m[3][3].toFixed(4)}</span></div>`
+    `<div>${tile(m,names[i],true)}<b>${names[i]}</b>${crop?'<span>'+m[3][3].join(' ')+'</span>':'<span data-value="'+m[3][3]+'"></span>'}</div>`
   ).join('')}</div><figcaption>${crop?'黃框是 (3, 3)，下方列出它的 RGB。每張都是 8×8 的手算區域。':'黃框下的數字是 (3, 3) 的值。'}${crop?'':'<span class="scale">0 <i></i> 1</span>'}</figcaption></figure>`;
+}
+
+export function heatPrecision(digits){
+  for(const cell of document.querySelectorAll('.strip [data-value]')) {
+    cell.textContent=(cell.dataset.at||'')+Number(cell.dataset.value).toFixed(digits);
+  }
 }
 
 function trajectory(a,b) {
