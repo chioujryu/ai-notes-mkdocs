@@ -55,6 +55,10 @@ extra_javascript:
 nav:
   - Home: index.md
 
+  - Xbotgo:
+      - Overview: Xbotgo/README.md
+      - Shot 訓練集與訓練目的: Xbotgo/shot/index.html
+
   - Foundations:
       - Overview: foundations/README.md
       - Losses:

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shot 訓練集與訓練目的｜射門還是回傳？ · Xbotgo · AI Notes</title>
+<meta name="description" content="球路一樣，判斷會一樣嗎？從 4,459 次有效射門的標註出發，跟著兩段示範影片的五路特徵，逐層驗算 Shot TCN 如何找到射門時間。">
+<link rel="canonical" href="https://chioujryu.github.io/ai-notes-mkdocs/Xbotgo/shot/">
+<link rel="icon" href="../../assets/images/favicon.png">
+<link rel="stylesheet" href="lesson.css">
+<script type="module" src="reader.js"></script>
+</head>
+<body data-case="A">
+<a class="skip" href="#story">跳到筆記</a>
+<header>
+<nav aria-label="網站導覽及算例設定">
+<a class="brand" href="../../"><svg width="25" height="25" viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg>AI Notes</a>
+<a class="crumb" href="../">Xbotgo</a>
+<div role="group" class="switch" aria-label="切換計算案例">
+<button data-variant="A" aria-pressed="true">A 射門</button>
+<button data-variant="B" aria-pressed="false">B 回傳</button>
+</div>
+<label><span>小數</span><select id="digits" aria-label="小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+</nav>
+<div id="progress"></div>
+</header>
+<aside aria-label="模型架構與步驟">
+<div class="pager">
+<button id="back" aria-label="上一步" title="上一步 Alt + ←"></button>
+<select id="jump" aria-label="跳到運算步驟"></select>
+<button id="next" aria-label="下一步" title="下一步 Alt + →"></button>
+<button id="reveal" aria-expanded="false" aria-controls="drawing">看圖</button>
+</div>
+<div id="compact"></div>
+<div id="drawing">
+<div class="legend"><strong id="caption"></strong><button id="overview">看總圖</button></div>
+<div id="diagram"></div>
+<p>橘框標出目前步驟。點選方塊可跳到算式。</p>
+</div>
+</aside>
+<main>
+<noscript>開啟 JavaScript 後，就能切換球路情境、查看架構圖和驗算每一層的矩陣。</noscript>
+<section id="story" data-name="兩次起腳">
+<h1>同樣朝球門飛，<span>這一腳是射門還是回傳？</span></h1>
+<p class="lead">比賽結束了，教練想看每一次射門。你把整場比賽交給 AI，一按播放，精華片的第一幕卻是後衛把球踢給自家守門員。</p>
+<p>先把球員遮住，只看這兩顆球。第 12 秒，球剛離開腳邊，接下來半秒都往右上方飛。再看看出腳的人穿哪一隊的球衣，門前有多少人在搶球。</p>
+<figure class="pitches">
+<div class="twins">
+<div><strong>A　前鋒攻門</strong><div id="pitchA"></div></div>
+<div><strong>B　後衛回傳</strong><div id="pitchB"></div></div>
+</div>
+<div class="frames" role="group" aria-label="選擇球場時間">
+<button data-frame="0" aria-pressed="false">11.00 秒</button><button data-frame="1" aria-pressed="true">12.00 秒</button><button data-frame="2" aria-pressed="false">12.50 秒</button>
+</div>
+<figcaption id="moment" aria-live="polite"></figcaption>
+</figure>
+<p>找球的位置，叫<strong>物件偵測</strong>。把每一格裡的球連起來，叫<strong>追蹤</strong>。現在教練要的是一串能點開重播的時間，連被守門員撲掉、踢偏的球都要收進來。這就得找出<strong>射門事件發生的那一刻</strong>。至於有沒有進球，是另一個問題。</p>
+<p>這篇會用同一組教學權重算兩次。試著切換上方的 A 和 B，看看<a href="#ball">球與球門那一路</a>的哪些數字先變了，再到<a href="#scores">最後一張時間圖</a>看看哪些片段會留下來。</p>
+</section>
+<section id="dataset" data-name="訓練集怎麼來">
+<h2>一場比賽裡，哪些時刻值得留下來？</h2>
+<p>拿到 720p 的比賽影片和事件標註後，先一支一支對上影片，再把事件放回以秒為單位的時間軸。原始大類寫著 <code>shot</code> 的紀錄，還要看細分的語意標籤，才知道這一腳是射門還是回傳。</p>
+<div class="scroll" role="region" tabindex="0" aria-label="依整支影片切分的資料統計">
+<table><caption>表 1　這次專案的資料切分</caption>
+<thead><tr><th>用途</th><th>影片數</th><th>時數</th><th>有效射門</th><th>回傳</th></tr></thead>
+<tbody>
+<tr><th>訓練 train</th><td>126</td><td>199.4</td><td>4,459</td><td>350</td></tr>
+<tr><th>驗證 internal_val</th><td>14</td><td>15.4</td><td>417</td><td>28</td></tr>
+<tr><th>盲測 test18</th><td>17</td><td>16.2</td><td>580</td><td>35</td></tr>
+</tbody></table>
+</div>
+<p><strong>為什麼叫 test18，卻只有 17 支？</strong> 原先選了 18 支，依規則排除其中一支後，沿用原來的名稱。剩下的 17 支留到最後才評分。每支影片只屬於一組，避免同一場比賽的相鄰畫面同時出現在訓練和考試裡。</p>
+<h3>把標註放回時間軸</h3>
+<figure><svg class="annotation" viewBox="0 0 600 185" role="img" aria-label="示意標註時間軸，五秒回傳，十二點一秒射門，十八至二十秒忽略">
+<defs><pattern id="stripes" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0 8 8 0" stroke="#c6ced5" stroke-width="3"/></pattern></defs>
+<rect x="425" y="40" width="43" height="97" fill="url(#stripes)"/>
+<path stroke="#94a8b5" d="M38 85H554 M38 137H554"/>
+<path d="M38 85H214 C277 85 273 37 298 37 S319 85 382 85 H554" stroke="#087265" fill="none" stroke-width="3"/>
+<path stroke="#1a5091" stroke-width="2" d="M145.5 52V137"/><path stroke="#087265" stroke-dasharray="5 4" d="M298 37V137"/>
+<circle cx="145.5" cy="85" r="5" fill="#1a5091"/><circle cx="298" cy="37" r="5" fill="#087265"/>
+<g font-size="18" fill="#17364a" text-anchor="middle"><text x="145" y="36">回傳</text><text x="298" y="22">射門</text><text x="448" y="26">忽略區間</text>
+<text x="38" y="163">0</text><text x="145" y="163">5</text><text x="298" y="163">12.1</text><text x="425" y="163">18</text><text x="468" y="163">20</text><text x="555" y="163">24 秒</text></g></svg>
+<figcaption>圖 2　獨立的標註示意。曲線代表我們希望模型學到的射門目標，和後面模型算出的分數分開看。</figcaption></figure>
+<p>假設人工標在 12.10 秒，模型每隔 0.25 秒才看一次，最靠近的兩格是 12.00 秒和 12.25 秒。把附近幾格也標成「接近射門」，就能容許一點時間誤差。12.00 秒那格還要學會往後補 <strong>12.10 − 12.00 ＝ 0.10 秒</strong>。</p>
+<p>回傳很像射門，值得讓模型特別練習分辨。程式把回傳另列為輔助事件，離真正射門超過兩秒的回傳附近會加重訓練權重。標註指定作廢的時段會先合併，再排除裡面的事件。這些區間的訓練權重歸零，評分也跳過裡面的預測。</p>
+<p>用 126 支影片學參數，用 14 支驗證片決定模型和門檻。如果每次看完那 17 支的錯題就改答案，最後的成績就無法告訴你換一場新比賽會怎樣。</p>
+</section>
+<section id="model" data-name="誰在學射門">
+<h2>五路線索，由誰來判斷？</h2>
+<p>想像你在剪接室。有人盯球，有人看整片禁區，有人把出腳前後慢放，還有人在聽聲音。五個人各交一份觀察紀錄，<strong>時序卷積網路（TCN）</strong>才負責學習哪一組變化像射門。</p>
+<div class="scroll" role="region" tabindex="0" aria-label="五路特徵維度">
+<table class="features"><caption>表 2　專案 full 配置，每個時間點的觀察紀錄</caption>
+<thead><tr><th>來源</th><th>維度</th><th>能看到什麼</th></tr></thead>
+<tbody>
+<tr><th><a href="#ball">YOLO26s ＋ YOLO11s</a></th><td>48</td><td>球路、球員與球門的相對位置</td></tr>
+<tr><th><a href="#scene">ConvNeXt-Tiny</a></th><td>768</td><td>單張畫面的攻防情境</td></tr>
+<tr><th><a href="#action">R3D-18</a></th><td>512</td><td>連續畫面中的動作</td></tr>
+<tr><th><a href="#motion">Motion</a></th><td>51</td><td>鏡頭平移與局部動靜</td></tr>
+<tr><th><a href="#audio">Audio</a></th><td>48</td><td>各頻帶的聲音變化</td></tr>
+<tr><th>合計</th><td>1,427</td><td>每秒四份，時間對齊後交給 TCN</td></tr>
+</tbody></table></div>
+<h3>ConvNeXt-Tiny 為什麼先凍結？</h3>
+<p>把畫面調成寬 384、高 224，送入 ImageNet 預訓練的 ConvNeXt-Tiny。拿掉最後的分類層，每張畫面留下 768 個值。禁區裡擠滿人和後場空蕩蕩的樣子不同，這些值能讓 TCN 有機會學到差別。</p>
+<p>199.4 小時 × 3,600 × 4 ≈ 287 萬張畫面，裡面只有 4,459 次有效射門。相鄰畫面又很像。先<strong>凍結</strong>視覺模型，訓練時只更新事件模型的權重，可以少算許多梯度，也降低記住球場背景的風險。再把特徵<strong>快取</strong>起來，每輪就能重讀同一份資料。遇到新影片仍要提取特徵。要知道解凍是否值得，得用相同驗證集比較。</p>
+<h3>架構圖裡的 RF-DETR 為什麼用虛線？</h3>
+<p>這一版用雙 YOLO 建立基準。RF-DETR Medium P2 已做過權重載入與相容性測試，規劃用在小球遭遮擋、軌跡中斷等疑難區域的複查。它和 TrackNetV5 都沒有參與這次五路運算。兩個偵測器看法不一致時，還要有正確球框才能判斷誰看錯。</p>
+<h3>跟著第 48 格往下算</h3>
+<p>接下來用兩段 24 秒短片的合成特徵。第 0 格從 0 秒開始，所以第 48 格就在 12 秒。計算採用原模型的尺寸和順序，兩段各自標準化，畫面一次顯示一段。實際訓練會先對整支長影片標準化，再抽 96 格的視窗。示範把各自的短片當作統計範圍。</p>
+<p>為了看清楚每一路的影響，我們手動指定稀疏的<strong>教學權重</strong>，只讓少數通道傳遞訊號。兩次使用完全相同的權重。CPU PyTorch 以雙精度跑完整前向傳播，顯示時才取小數。這些分數只能用來學習計算，無法推估實際比賽的準確率。</p>
+<p>每個矩陣都標完整 shape。編號從 0 開始，<b>⋅</b> 是矩陣相乘，<b>⊙</b> 是逐格相乘，<b>∥</b> 是串接。最前面的批次軸為 1 時，下面顯示這一段的二維切片。淺綠底標出第 48 格。看到省略號可用「查看完整矩陣」查任意一格。點圖中的方塊或用算式選單，就能在同一層逐步算。</p>
+</section>
+<section id="input" data-name="01　對齊與標準化">
+<h2><span>01　對齊與標準化</span>先讓第 48 格都代表同一秒</h2>
+<p>動作特徵每秒兩筆，音訊每秒八筆。如果直接拿各自的第 48 筆來拼，時間已經錯開。先把它們都放到每秒四格的時間軸。這個例子中，第 48 格拿第 24 筆動作、第 96 筆音訊。第 49 格沿用同一筆動作，音訊換到第 98 筆。</p>
+<p>門前有幾個人，和球在畫面中佔了多少比例，原本的刻度差很多。每一欄都用自己的平均與標準差換算，才能看出這一刻比這場球平常高多少。注意看球路相同的兩段裡，第 31 欄如何變化。</p>
+<p>拿門前人數試算。A 平均約 4.33 人，這一刻有 7 人，換算後是 (7 − 4.3333) ÷ 1.0375 ≈ <b>+2.57</b>。B 平均約 3.72 人，這一刻只有 2 人，(2 − 3.7188) ÷ 0.8379 ≈ <b>−2.05</b>。一邊比平常擠，一邊比平常空。</p>
+<div class="workbook"></div>
+</section>
+<section id="split" data-name="02　轉置與拆分">
+<h2><span>02　轉置與拆分</span>把時間放到最後一軸</h2>
+<p>原本橫著讀一格的 1,427 個值。Conv1d 要沿著時間掃，所以把 [批次, 時間, 通道] 換成 [批次, 通道, 時間]，再按原本的界線拆出五路。每一格的數字都還在。</p>
+<div class="workbook"></div>
+</section>
+<section id="ball" data-name="03a　球與球門">
+<h2><span>03a　球與球門</span>球跑得快，門前有人嗎？</h2>
+<p>YOLO26s 找足球，YOLO11s 補上球員、球門等位置。看轉置後的第 10 列球速、第 24 列朝球門的速度、第 31 列門前人數。第 48 欄的前兩項兩段都一樣，所以投影後第 0 列同樣得到 3.2099。第 1 列讀到門前人數，A 得到 1.7992，B 則是 −1.4358。</p>
+<p>先用 1×1 卷積在同一刻混合通道，再用 BatchNorm（BN）調整尺度，用 SiLU 決定這個值要傳多少。五路都各自學一套參數。推論時 Dropout1d 原樣放行，卷積沒有偏置。</p>
+<div class="workbook"></div>
+</section>
+<section id="scene" data-name="03b　全場情境">
+<h2><span>03b　全場情境</span>同一顆球，周圍的場面呢？</h2>
+<p>看全圖能補足球框沒記下的隊形。把每一格的 768 個場景值投影成 32 個值。此處只讓最前面幾個示範通道起作用。真實 ConvNeXt 通常把訊息分散在許多通道，不能直接指定某一維就代表「危險」。</p>
+<div class="workbook"></div>
+</section>
+<section id="action" data-name="03c　連續動作">
+<h2><span>03c　連續動作</span>出腳前後，人的動作有差嗎？</h2>
+<p>R3D-18 看一小段影片。這個設定從每秒八格的影像取連續 16 格，涵蓋兩秒，輸入為 [1,3,16,112,176]。相鄰兩個 4 Hz 時間點會共用一份 512 維動作特徵。看第 48 和 49 欄就能驗證。</p>
+<div class="workbook"></div>
+</section>
+<section id="motion" data-name="03d　鏡頭與動作">
+<h2><span>03d　鏡頭與動作</span>是球員在動，還是整台攝影機在轉？</h2>
+<p>先估水平與垂直平移和匹配強度，再把畫面分成 4 × 6 格，分別計算補償前後的變動。3 ＋ 24 ＋ 24 ＝ 51。這樣模型有機會把全場一起移動和局部突然變化分開。示範讀的是第 18、19 個通道，對應球經過的兩格在扣掉鏡頭平移後的亮度變化。</p>
+<div class="workbook"></div>
+</section>
+<section id="audio" data-name="03e　聲音線索">
+<h2><span>03e　聲音線索</span>聽到一聲響，就算射門嗎？</h2>
+<p>球鞋碰球、風聲、觀眾喊叫都有可能讓音量跳高。每個時間點取 16 個頻帶，在四個短音框上分別算平均、最大值和標準差，留下 16 × 3 ＝ 48 個值。這一路先整理聲音，等一下再和畫面一起判斷。</p>
+<div class="workbook"></div>
+</section>
+<section id="merge" data-name="04　串接">
+<h2><span>04　串接</span>把五份觀察排在一起</h2>
+<p>現在每一路都有 32 個通道，而且時間對齊了。照球場位置、場景、動作、鏡頭、聲音的順序沿通道軸接起來。每一欄仍然是同一刻，這一步沒有把五路加總。</p>
+<div class="workbook"></div>
+</section>
+<section id="fusion" data-name="05　融合">
+<h2><span>05　融合</span>讓聲音和畫面第一次互相影響</h2>
+<p>串接只是把線索排好。現在用 128 組權重，每一組都能讀到同一時刻的 160 個值。注意第 0 和第 1 列，兩者如何用不同的比例組合五路訊號？</p>
+<p>按一下 A、B 切換。第 48 欄最前面兩個數字從 A 的 [2.8456, 0.6797] 換到 B 的 [0.7447, 3.3437]。這兩組都是 shape [2] 的切片，還沒換成射門分數。接著看前後的畫面怎麼改變它們。</p>
+<div class="workbook"></div>
+</section>
+<section id="r1" data-name="06　殘差 1 · d=1">
+<h2><span>06　殘差 1 · d=1</span>先看左右各一格</h2>
+<p>第 48 格可能剛好被球員擋住。拿第 47、48、49 格一起看，讓前後四分之一秒也能幫忙。來回切換算式，跟著同一條殘差支線算到底。</p>
+<figure class="receptive"><div></div><figcaption>第 1 個殘差區塊，累積感受野為 3 格。每格間隔 0.25 秒。</figcaption></figure>
+<p>每層都留一條捷徑。卷積分支只需要算要補的量，最後把原輸入加回來。左右各補 d 格零，才加得回相同的尺寸。</p>
+<div class="workbook"></div>
+</section>
+<section id="r2" data-name="07　殘差 2 · d=2">
+<h2><span>07　殘差 2 · d=2</span>隔半秒，再看一次</h2>
+<p>這次拿的是上一層的第 46、48、50 格。每一格自己已看過左右鄰居，往回追就會碰到最初的第 45 到 51 格。</p>
+<figure class="receptive"><div></div><figcaption>第 2 個殘差區塊，累積感受野為 7 格。每格間隔 0.25 秒。</figcaption></figure>
+<div class="workbook"></div>
+</section>
+<section id="r3" data-name="08　殘差 3 · d=4">
+<h2><span>08　殘差 3 · d=4</span>把準備動作也帶進來</h2>
+<p>跨四格等於一秒。現在第 48 格能接到起腳前的跑動，也能接到起腳後球員的反應。</p>
+<figure class="receptive"><div></div><figcaption>第 3 個殘差區塊，累積感受野為 15 格。每格間隔 0.25 秒。</figcaption></figure>
+<div class="workbook"></div>
+</section>
+<section id="r4" data-name="09　殘差 4 · d=8">
+<h2><span>09　殘差 4 · d=8</span>往前後再各跨兩秒</h2>
+<p>看單一畫面時，傳中也可能剛好對著球門。現在可以接入較早的進攻發展與較晚的防守動作。</p>
+<figure class="receptive"><div></div><figcaption>第 4 個殘差區塊，累積感受野為 31 格。每格間隔 0.25 秒。</figcaption></figure>
+<div class="workbook"></div>
+</section>
+<section id="r5" data-name="10　殘差 5 · d=16">
+<h2><span>10　殘差 5 · d=16</span>再把視野拉到四秒外</h2>
+<p>只要三個取樣位置，就能讀到上一層的第 32、48、64 格。層層往回追，這時已可涵蓋第 17 到 79 格。</p>
+<figure class="receptive"><div></div><figcaption>第 5 個殘差區塊，累積感受野為 63 格。每格間隔 0.25 秒。</figcaption></figure>
+<div class="workbook"></div>
+</section>
+<section id="r6" data-name="11　殘差 6 · d=1">
+<h2><span>11　殘差 6 · d=1</span>最後回到相鄰的瞬間</h2>
+<p>最後一層再看左右一格，把長時間的線索收回到要判斷的這一刻。1 ＋ 2 × (1 ＋ 2 ＋ 4 ＋ 8 ＋ 16 ＋ 1) ＝ 65 個時間點。第 16 到 80 格從第 4 秒延伸到第 20 秒，首尾相隔 16 秒。</p>
+<figure class="receptive"><div></div><figcaption>第 6 個殘差區塊，累積感受野為 65 格。每格間隔 0.25 秒。</figcaption></figure>
+<p>這 65 格是六層卷積在特徵時間軸上的理論範圍。原始影像還會受動作片段和整片標準化影響。模型會用到未來畫面，無法在起腳當下就看完全部線索。</p>
+<div class="workbook"></div>
+</section>
+<section id="head" data-name="12　五個輸出">
+<h2><span>12　五個輸出</span>把 128 個數字讀成五個答案</h2>
+<p>最後做一次 BN 和 SiLU，接著用五組權重和五個偏置讀出結果。順序是射門、時間偏移、回傳、撲救、角球。只有第二個值直接表示秒數，其餘是還沒有換成分數的原始值（logit）。</p>
+<div class="workbook"></div>
+</section>
+<section id="scores" data-name="13　找出事件">
+<h2><span>13　找出事件</span>一串高分，該剪幾次？</h2>
+<p>一次射門可能連續好幾格都很高。先把分類值各自換成 0 到 1 的分數，再從射門曲線挑出局部高點。射門和撲救可以先後發生，各欄分開算，無須合計為 1。</p>
+<p>先看第 48 格。A 的射門原始值是 4.2384 − 2.1000 ＝ 2.1384，算出 1 ÷ (1 ＋ e<sup>−2.1384</sup>) ≈ <b>0.8946</b>。B 則是 −2.2748 − 2.1000 ＝ −4.3748，得到 1 ÷ (1 ＋ e<sup>4.3748</sup>) ≈ <b>0.0124</b>。</p>
+<p>A 在第 52 格又出現 0.6876 的高點，和第 48 格只差一秒。用兩秒間隔就只留分數較高的第 48 格。開啟時間修正後，從 48 ÷ 4 ＋ 0.0530 ＝ <b>12.0530 秒</b>開始重播。間隔設太大，也可能把真正的連續補射合併掉。</p>
+<p>試著拉高門檻，或把兩次候選的最小間隔調短。看看哪一個高點消失，又是哪個選項會移動重播時間。</p>
+<div id="experiment">
+<div class="filters">
+<label>射門門檻 <output for="threshold">0.50</output><input id="threshold" type="range" min="0" max="1" value="0.5" step="0.01"></label>
+<label>最小間隔<select id="gap"><option value=".5">0.5 秒</option><option selected value="2">2 秒</option><option value="3">3 秒</option></select></label>
+<label><input type="checkbox" id="correct" checked> 修正時間</label>
+</div>
+<div id="plot"></div>
+<div id="verdict" aria-live="polite"></div>
+</div>
+<div class="workbook"></div>
+</section>
+<section id="summary" data-name="回到剪接室">
+<h2>現在，把精華片交給教練</h2>
+<p>回頭看第一張圖。球的位置、速度、靠近球門的程度都一樣。但在第 48 格，門前有幾個人、整個場面有多擠、附近的動作和聲音都能提供不同線索。用這組示範權重，A 的射門分數約為 <b>0.895</b>，B 的射門分數約為 <b>0.012</b>，回傳分數卻有 <b>0.890</b>。</p>
+<p>用原先 0.50 的門檻與兩秒間隔，A 留下一次射門。B 的球路很像，卻沒有任何一格達到射門門檻。輔助欄位幫忙學習情境，最後是否剪片看的是射門曲線。換成真的訓練，模型要從很多場比賽學出合適的權重，不能靠人手替每一腳設定答案。</p>
+<h3>怎麼知道訓練值不值得？</h3>
+<p>先用純規則當基準，例如球速和方向都符合就剪出來。再比較能學習表格特徵組合的梯度提升分類器，以及能看前後情境的五路 TCN。三套都用同一批驗證片、相同的時間容許範圍和一對一配對。兩次預測命中同一筆標註，只能算對一次。</p>
+<p>假設教練標了 10 次，模型剪了 8 段，其中 6 段正確。<b>Precision</b> 看剪出來的片段有多少是對的，6 ÷ 8 ＝ 75%。<b>Recall</b> 看找回多少次，6 ÷ 10 ＝ 60%。<b>F1</b> 把兩者放在一起算，2 × 0.75 × 0.60 ÷ (0.75 ＋ 0.60) ≈ 66.7%。</p>
+<p>教練怕漏看，就得留意召回率。剪接師不想刪掉太多誤報，就得留意精確率。還要把讀影片、提取特徵和找峰值的時間都算進去。等版本和門檻選好，再拿留到最後的 17 支影片考一次。這堂課的兩段教具無法證明哪個方案最強。</p>
+<h3>接著讀</h3>
+<p>本文的統計與五路配置來自 Xbotgo 的 Shot 專案。想深入了解以時間點標記事件，可看 <a href="https://www.soccer-net.org/tasks/ball-action-spotting">SoccerNet 的任務說明</a>。想對照膨脹卷積和非因果取樣，可看 <a href="https://arxiv.org/pdf/1611.05267#page=4">Lea 等人的 TCN 論文</a>與 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv1d.html">PyTorch Conv1d</a>。<a href="https://keras.io/guides/transfer_learning/#the-typical-transfer-learning-workflow">遷移學習指南</a>也比較了凍結與快取特徵的做法。</p>
+<p><a href="#story">回到兩次起腳</a> · <a href="../">回到 Xbotgo</a></p>
+</section>
+</main>
+</body>
+</html>
