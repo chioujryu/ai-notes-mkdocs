@@ -1,0 +1,259 @@
+:root {
+  --ink: #142e46;
+  --muted: #465f73;
+  --action: #174e8c;
+  --teal: #09685f;
+  --orange: #b74b16;
+  --paper: #f2f7fa;
+  --line: #cedde6;
+  --width: min(1228px, 94vw);
+  --rail: min(31vw, 378px);
+  --gap: clamp(36px, 5vw, 78px);
+  --bar: 62px;
+  --offset: calc(var(--bar) + 22px);
+  font: 17px/1.84 "Segoe UI", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: #fff;
+  scrollbar-color: #829bad #eff4f7;
+  overflow-anchor: none;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+::selection { color: #0b3345; background: #c6eee6 }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px }
+section:focus-visible { outline: none }
+a { color: var(--action); text-underline-offset: 4px; text-decoration-thickness: 1px }
+a:hover { text-decoration-thickness: 2px }
+button, select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid #bdceda;
+  color: var(--ink);
+  background: white;
+  font: inherit;
+  line-height: 1.45;
+  cursor: pointer;
+}
+button { font-weight: 600 }
+button:disabled { opacity: .42; cursor: default }
+button:not(:disabled):hover, select:hover { background: #eaf3f7; color: #0d456e }
+button svg { display: block; margin: auto }
+
+/* The rail shares a row with the whole article so sticky positioning works
+   even when changing chapters or opening a long matrix. */
+body {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr var(--rail) var(--gap) calc(var(--width) - var(--rail) - var(--gap)) 1fr;
+  align-items: start;
+}
+#reader { display: contents }
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 12px;
+  z-index: 20;
+  background: white;
+  padding: 6px 12px;
+}
+.skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+header {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+nav, .brand, .switch, .precision, .pager, .legend, .tools { display: flex; align-items: center }
+nav { width: var(--width); margin: auto; height: var(--bar); gap: 18px; font-size: 15px }
+.brand {
+  gap: 9px;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.brand svg { color: var(--action) }
+.crumb { color: var(--muted); padding-left: 16px; border-left: 1px solid var(--line) }
+.switch { margin-left: auto }
+.switch button { padding-inline: 17px; border-radius: 0 6px 6px 0; white-space: nowrap }
+.switch button:first-child { border-radius: 6px 0 0 6px }
+.switch button[aria-pressed=true] { background: var(--teal); color: white; border-color: var(--teal) }
+.precision { gap: 8px }
+#progress {
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 3px;
+  background: #19867c;
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.rail {
+  grid-column: 2;
+  min-width: 0;
+  position: sticky;
+  top: var(--offset);
+  z-index: 4;
+  background: white;
+  font-size: 15px;
+}
+.pager, .tools { gap: 8px }
+.pager button, .tools button { flex: 0 0 44px; padding: 4px }
+.pager select, .operation { flex: 1; text-overflow: ellipsis }
+#jump { font-weight: 600; padding-left: 8px }
+#reveal { display: none }
+#diagram { margin: 16px auto 10px }
+#diagram svg { display: block; width: 100%; max-height: calc(100dvh - 260px); min-height: 300px }
+#diagram a { cursor: pointer; text-decoration: none }
+#diagram a:focus-visible { outline-offset: 1px }
+.legend {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--teal);
+  line-height: 1.5;
+  min-height: 48px;
+}
+#overview { font-size: 14px; white-space: nowrap }
+.help, figcaption { font-size: 14px; line-height: 1.7; color: var(--muted) }
+.help { margin: 6px 0 0 }
+
+main { grid-column: 4; min-width: 0; padding: 36px 0 72px; overflow-wrap: anywhere }
+main :is(section, a, .workbook, button, select, details, summary) { scroll-margin-top: var(--offset) }
+section { border-top: 1px solid var(--line); padding: 38px 0 42px }
+#story { border: 0; padding-top: 0 }
+h1, h2, h3, h4 { margin: 0; text-wrap: balance; line-height: 1.44 }
+h1 { font-size: 2.65rem; letter-spacing: -.03em; line-height: 1.15 }
+h1 span { display: block; font-size: 1.88rem; line-height: 1.42; letter-spacing: -.01em; margin-top: 7px }
+h2 { font-size: 1.55rem; letter-spacing: -.012em }
+#story > h2 { margin-top: 1.55em }
+h3 { font-size: 1.15rem; margin-top: 1.6em }
+h4 { color: var(--teal); font-size: .96rem; margin: 1.4em 0 .5em }
+p { margin: 1em 0; text-wrap: pretty }
+.lead { font-size: 1.12rem; color: #2b4961; line-height: 1.8 }
+ul, ol { padding-left: 1.3em }
+li { margin: .55em 0 }
+figure { margin: 24px 0 }
+figure svg, figure img { display: block; max-width: 100%; height: auto }
+figcaption { margin-top: 9px }
+.reader, .shape, .formula { padding: 18px 22px; margin: 22px 0; background: var(--paper) }
+.reader { font-size: .95rem }
+.reader h2 { font-size: 1.18rem }
+.reader :first-child { margin-top: 0 }
+.reader :last-child { margin-bottom: 0 }
+.pain { color: #0e544f; background: #edf7f4; margin: 20px 0 0; padding: 14px 18px }
+.start { display: inline-block; color: var(--action); font-weight: 650; padding-block: 8px }
+.shape, .formula { color: #124a6b; font-weight: 600; line-height: 1.94 }
+.formula, .op { font-family: Cambria, "Microsoft JhengHei", system-ui, serif; font-size: 1.1rem }
+code { font-family: Consolas, monospace; font-size: .94em }
+details { margin: 12px 0 }
+summary { cursor: pointer; color: var(--action); padding: 10px 0; min-height: 44px; font-weight: 600 }
+summary:hover { text-decoration: underline; text-underline-offset: 4px }
+.scroll { overflow-x: auto; max-width: 100%; margin: 16px 0 }
+table { border-collapse: collapse; width: 100%; line-height: 1.6; font-size: .9rem; text-align: left }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--line) }
+thead { background: var(--paper) }
+.scroll table { white-space: nowrap }
+footer { margin-top: 20px; padding-top: 28px; border-top: 1px solid var(--line); font-size: .94rem }
+#status { color: var(--muted) }
+body:not([data-ready]) #reader :is(button,select) { opacity: .45; pointer-events: none }
+
+/* Each expression wraps between operands. A wide tensor scrolls on its own
+   so the caption and next operator never end up past the edge of the page. */
+.workbook { margin: 26px 0; border-block: 1px solid #aec7d6 }
+.tools { font-size: .9rem; padding: 12px 0; border-bottom: 1px solid var(--line) }
+.layer { color: var(--teal); font-weight: 650 }
+.paper { padding: 3px 0 12px }
+.paper h3 { color: var(--teal); margin-top: 14px }
+.paper p { font-size: .95rem; color: var(--muted); margin: .5em 0 }
+.equation + .equation { border-top: 1px dotted #bacfdc }
+.equation { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 0 }
+.op { color: #175576; line-height: 1.45; font-weight: 600 }
+.matrix { max-width: 100%; padding: 4px 1px 6px; overflow-x: auto; scrollbar-width: thin }
+.matrix b, .matrix small { position: sticky; left: 0; display: block; font-size: 14px; line-height: 1.55 }
+.matrix b span { font-weight: 500; color: var(--muted) }
+.matrix small { color: var(--muted); font-size: 13px }
+.values { width: max-content; position: relative; padding: 2px 6px; margin: 6px 0 }
+.values::before, .values::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 6px;
+  border-block: 2px solid var(--ink);
+}
+.values::before { left: 0; border-left: 2px solid var(--ink) }
+.values::after { right: 0; border-right: 2px solid var(--ink) }
+.values td {
+  white-space: nowrap;
+  padding: 2px 6px;
+  font: 14px/1.55 Consolas, monospace;
+  border: 0;
+  text-align: right;
+}
+.values tr:hover { background: #e4f6f3 }
+.continue { margin: 0 0 16px; font-size: .91rem; color: var(--action); text-align: left; max-width: 100% }
+
+@media (max-width: 920px) {
+  :root { --width: min(720px, 92vw); --offset: calc(var(--bar) + 78px) }
+  body { display: block }
+  .rail, main { width: var(--width); margin: auto }
+  .rail { top: calc(var(--bar) + 1px); border-bottom: 1px solid var(--line) }
+  .pager { padding: 8px 0 }
+  #reveal { display: block; flex-basis: 56px; font-size: 14px }
+  #drawing {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    background: white;
+    padding: 8px 12px 12px;
+    max-height: calc(100dvh - var(--offset));
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    box-shadow: 0 12px 30px #00000018;
+  }
+  #drawing.open { display: block }
+  #diagram { margin: 4px auto 10px; max-width: 380px }
+  #diagram svg { max-height: calc(100dvh - 236px) }
+  .help { display: none }
+  main { padding-top: 24px }
+}
+@media (max-width: 675px) {
+  :root { font-size: 16px; --bar: 56px }
+  nav { gap: 9px; font-size: 14px }
+  .brand { font-size: 17px; gap: 6px }
+  .brand svg { width: 22px }
+  .crumb, .precision span { display: none }
+  .switch button { padding-inline: 10px }
+  .precision select { padding-inline: 6px }
+  h1 { font-size: 2.15rem }
+  h1 span { font-size: 1.44rem }
+  h2 { font-size: 1.34rem }
+  section { padding: 30px 0 }
+  .lead { font-size: 1.05rem }
+  .shape, .formula, .reader, .pain { padding: 14px }
+  .tools, .pager { gap: 6px }
+  .tools select, #jump { font-size: 14px; padding-inline: 5px }
+  .tools:has(.layer) { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px }
+  .tools .layer { grid-column: 1 / -1 }
+  .values td { font-size: 13px; padding-inline: 4px }
+  .equation { gap: 8px }
+}
+@media (max-width: 365px) {
+  .brand svg { display: none }
+  .switch button { padding-inline: 6px }
+}
+@media (max-height: 610px) and (min-width: 921px) {
+  .rail { max-height: calc(100dvh - var(--offset)); overflow-y: auto }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #progress { transition: transform .2s ease-out }
+  button:not([aria-pressed]) { transition: background-color .16s ease-out }
+}

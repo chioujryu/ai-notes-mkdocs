@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLaVA｜從一張照片，算到 AI 開口回答 · AI Notes</title>
+<meta name="description" content="兩盞燈互換位置，LLaVA 怎麼知道左邊的顏色？用原尺寸教學權重逐步算過 CLIP、Projector、Vicuna 和 KV Cache，直到模型停止回答。">
+<link rel="icon" href="../../../assets/images/favicon.png">
+<link rel="canonical" href="https://chioujryu.github.io/ai-notes-mkdocs/vlm/generative/llava/">
+<link rel="stylesheet" href="./lesson.css">
+<link rel="stylesheet" href="./visuals.css">
+<script type="module" src="./reader.js"></script>
+</head>
+<body>
+<div id="reader"></div>
+<main>
+<noscript>請開啟 JavaScript，就能切換兩張圖並逐步檢查矩陣。</noscript>
+<p id="status" role="status">正在載入兩次前向運算的數值…</p>
+<section id="story" data-name="兩盞燈的問題">
+<h1>LLaVA<span>從一張照片，算到 AI 開口回答</span></h1>
+<p class="lead">你在辦公室裝了兩台充電座。同事傳來一張照片，問你「左邊那台亮什麼顏色？」現在把紅、綠兩盞燈對調。整張圖的紅色和綠色像素一個都沒少，答案卻變了。AI 怎麼知道要看哪裡？</p>
+<figure class="scene">
+<img src="./A.png" width="672" height="448" id="photo" alt="左邊 01 號充電座亮紅燈，右邊 02 號亮綠燈">
+<figcaption><b id="which">圖 A</b>　這是模型實際讀到的合成圖。按頁首的「A 左紅」或「B 左綠」，看看交換燈色後，哪些數字跟著變。</figcaption>
+</figure>
+<h2>能認出充電座，為什麼還答不出來？</h2>
+<p>先把照片收起來，只把問題傳給文字模型。它知道「左邊」是什麼意思，也知道指示燈可能有幾種顏色，卻沒有這張圖的證據。你再補一句「桌上有兩台充電座，一紅一綠」，它還是沒法確定。</p>
+<p><a href="../../contrastive/clip/">CLIP</a> 可以替圖片和句子打配對分數。如果只問「這張圖跟充電座像不像」，它很有用。可是這次我們想保留每個位置的細節，還要讓模型看懂問題，再自己組出回答。這中間少了兩步。</p>
+<p>2023 年，<a href="https://arxiv.org/abs/2304.08485">LLaVA 的作者</a>把視覺編碼器接上語言模型 Vicuna，讓局部圖像特徵可以跟文字排在一起。他們也用圖片描述和物件位置等資料，請 GPT-4 幫忙寫看圖問答，讓模型學習照著人的指令回答。第一步讓它拿得到圖，第二步讓它知道人想問什麼。</p>
+<div class="scroll" tabindex="0">
+<table><thead><tr><th>版本</th><th>圖片大小</th><th>圖塊數</th><th>怎麼接到語言模型</th></tr></thead>
+<tbody><tr><td>初代基準</td><td>224 × 224</td><td>16² = 256</td><td>一次線性投影</td></tr>
+<tr><td><strong>這篇的 1.5 版</strong></td><td>336 × 336</td><td>24² = 576</td><td>兩層線性投影，中間加 GELU</td></tr></tbody></table>
+</div>
+<p><a href="https://arxiv.org/abs/2310.03744">LLaVA-1.5</a> 提高了輸入解析度，也換了投影器。想想看，照片裡那條窄窄的燈，多分幾格就有機會留下更多細節。代價是語言模型要多讀 320 個位置。</p>
+<div class="reader">
+<h2>這堂課怎麼算？</h2>
+<p><strong>架構和尺寸採用作者版 LLaVA-1.5-7B，數字來自固定的稀疏教學權重。</strong> 我們給顏色、位置和方向詞安排了可追蹤的欄位，讓你能從圖片算到答案。這兩個算例只說明這組權重如何運作，無法代表官方模型的準確率。</p>
+<p>兩次都用同一組權重。CLIP 的 24 層和 Vicuna 的 32 層都在 CPU 跑過。這裡只做前向傳播。第 0 頭負責傳遞訊號，其他頭的 V 設為 0，方便把帳算清楚。</p>
+<p>從 0 開始編號。橫著一列是一個位置，直著一欄是一項特徵。方括號標完整 shape，空括號 [] 是單一數字。大矩陣用 ⋯ 和 ⋮ 縮寫，底下註明選取的列、欄。矩陣乘法用「·」，逐格乘法用「⊙」。計算用完整精度的輸入，顯示時才四捨五入。</p>
+<p>點架構圖可以跳步。每段的算式列能換運算或選層，橘框會跟著走。想先抓住重點，可以從<a href="#merge">圖文合流</a>跳到<a href="#la">兩次查找</a>，再回來細算。</p>
+</div>
+<a class="start" href="#input">從左燈的一個像素開始</a>
+</section>
+
+<section id="input" data-name="整理 RGB">
+<h2>1. 左邊那盞燈，在電腦裡是三個數字</h2>
+<p>先追蹤左燈中心。原圖寬 672、高 448，直接壓成正方形會把充電座擠瘦。我們用 CLIP 的平均色補上下兩邊，再把整張圖等比例縮小。縮完後，左燈中心落在 (91, 175)，右燈在 (245, 175)。</p>
+<p class="shape">[448 × 672 × 3] → [672 × 672 × 3] → [336 × 336 × 3] → [1 × 3 × 336 × 336]</p>
+<p>接著依序處理紅、綠、藍三個通道。每個數先除以 255，再減去該通道的平均值 μ，最後除以標準差 σ。算出負數只表示它低於參考平均值。</p>
+<p class="formula" id="pixel-eq"></p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　不同尺寸的照片可以用同一套座標和顏色尺度讀取，物件也保留原來的比例。</p>
+</section>
+
+<section id="patch" data-name="切出 576 塊">
+<h2>2. 怎麼把一張圖排成 576 列？</h2>
+<p>拿一個邊長 14 像素的方框，從左上角開始，每次往右移 14 格。每橫排剛好放下 336 ÷ 14 = 24 塊，總共有 24 × 24 = 576 塊。把每塊叫作一個 patch。</p>
+<figure>
+<div class="grid-image"><img id="square" src="./A-336.png" width="336" height="336" alt="補邊和縮小後的充電座"><svg viewBox="0 0 336 336" aria-hidden="true">
+<defs><pattern id="mesh" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M14 0H0V14" fill="none" stroke="#fff" stroke-width=".8" opacity=".67"/></pattern></defs>
+<rect width="336" height="336" fill="url(#mesh)"/>
+<g stroke="#fff" stroke-width="1.8" fill="none"><rect x="84" y="168" width="14" height="14"/><rect x="238" y="168" width="14" height="14"/><path d="M91 182V290M245 182V290"/></g>
+<g fill="#142e46"><rect x="56" y="289" width="70" height="26" rx="3"/><rect x="210" y="289" width="70" height="26" rx="3"/></g>
+<g fill="white" text-anchor="middle" font-size="14"><text x="91" y="307">294</text><text x="245" y="307">305</text></g>
+</svg></div>
+<figcaption>白框只畫在講義上。兩盞燈都在第 12 排，左邊第 6 欄，右邊第 17 欄。圖塊編號分別是 12 × 24 + 6 = 294、12 × 24 + 17 = 305。</figcaption>
+</figure>
+<p>每塊有 3 × 14 × 14 = 588 個數。把紅色平面排完，再接綠色、藍色。你剛才盯著的像素在塊內座標 (7, 7)，所以它的三色會在第 105、301、497 欄。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　讓注意力在 576 個位置之間找關係，省下直接比較 112,896 個像素的開銷。</p>
+</section>
+
+<section id="embed" data-name="Patch Embedding">
+<h2>3. 哪些顏色值得留下來？</h2>
+<p>CLIP 用 1024 個卷積核讀每一塊。卷積核和步幅都是 14，所以可以把核攤成 1024 欄，一次做完矩陣乘法。這裡沒有偏置。</p>
+<p class="shape">P [576 × 588] · W<sub>E</sub> [588 × 1024] = E [576 × 1024]</p>
+<p>我們故意讓第一欄算「標準化後的紅減綠」，第二欄剛好相反，第三、四欄記錄藍與負藍。這樣你一眼就能看到，換燈後正負號有沒有跟著變。真實模型會從資料學出這些權重。</p>
+<h3>先把全是零的部分拿掉，親手算一次</h3>
+<p>留下兩盞燈的中心、三個有效輸入和前四個輸出。其他輸入在這四欄的係數都是 0，所以下面這個小乘法能精確重算大矩陣裡的八個值。</p>
+<div id="mini"></div>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　原本散在三個色版的數字，現在一欄就能看出紅和綠誰比較強。</p>
+</section>
+
+<section id="pos" data-name="CLS、位置與正規化">
+<h2>4. 紅燈到底在左邊，還是右邊？</h2>
+<p>把紅燈和綠燈兩列交換，整張圖的平均顏色不會變。接下來我們加一張位置表。圖塊會搬家，但第 294 格所加的位置向量永遠留在原地。</p>
+<p>先在最前面加一列 CLS，讓視覺模型有一個可以收集全圖線索的位置。現在總共 577 列，兩盞燈暫時搬到第 295 和 306 列。接著逐格加上位置向量，再做一次 LayerNorm。</p>
+<p class="shape">[1 × 1024] 接 [576 × 1024] → [577 × 1024]<br>X + 位置表 → (X′ − μ) ÷ √(變異數 + 0.00001) ⊙ γ + β</p>
+<details><summary>位置表怎麼知道哪裡是左燈？</summary>
+<p>這是為兩台固定充電座設計的教學先驗。把第 4 欄寫成 3 × (exp(−2d₁²) − exp(−2d₂²))，d₁ 和 d₂ 是圖塊到 (6, 12)、(17, 12) 的距離。第 5 欄放相反數。左燈中心約為 +3，右燈中心約為 −3。表裡沒有燈色，換到不同構圖也沒有自動定位燈的能力。官方 CLIP 的位置表則是學出來的。</p></details>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　即使兩張圖含有一樣多的紅色，模型仍有線索能區分「左紅」與「右紅」。</p>
+</section>
+
+<section id="vq" data-name="視覺 Q、K、V">
+<h2>5. 一塊圖怎麼找其他圖塊幫忙？</h2>
+<p>想像單看一塊綠色，你很難確定它是燈還是桌墊。讓它去讀周圍的外殼和插孔，就多了判斷線索。視覺 Transformer 靠自注意力讓不同位置交換資訊。</p>
+<p>進入每一層先做 LayerNorm，再從同一份輸入分別投影出 Q、K、V。Q 是我在找什麼，K 是我能被什麼問題找到，V 是找到我以後能拿走的內容。</p>
+<p class="shape">Q、K、V 各為 [577 × 1024] · [1024 × 1024] + [1 × 1024]<br>拆成 16 頭，每頭 64 維，得到 [16 × 577 × 64]。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　決定該看誰，和決定要傳遞什麼內容，可以用不同的權重處理。</p>
+</section>
+
+<section id="va" data-name="視覺注意力與 MLP">
+<h2>6. 借到別人的線索，怎麼保留自己看見的顏色？</h2>
+<p>先用 Q 乘上 K 的轉置。左燈這列會得到 577 個分數，包含自己、右燈和 CLS。每個分數除以 √64 = 8，再用 Softmax 讓一列加起來等於 1。視覺端可以雙向看，這裡不用遮住右邊的圖塊。</p>
+<p class="formula">P = softmax(Q · Kᵀ ÷ 8)　[16 × 577 × 577]<br>C = P · V　[16 × 577 × 64]<br>R = X + (合併各頭的 C · W<sub>O</sub> + b<sub>O</sub>)　[577 × 1024]</p>
+<p>注意力把其他位置的資訊帶回來。殘差直接把原來的 X 加回去，左燈就不必完全依賴別人。下一個 MLP 專心處理各列自己的特徵，先擴到 4096 欄，再縮回 1024 欄。</p>
+<p class="formula">H = LN(R) · W₁ + b₁<br>QuickGELU(H) = H ⊙ σ(1.702H)<br>X′ = R + (QuickGELU(H) · W₂ + b₂)</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　既能參考全圖，又保留當前位置原本的局部證據。</p>
+</section>
+
+<section id="select" data-name="取第 23 層">
+<h2>7. CLIP 有 24 層，哪一份送給 LLaVA？</h2>
+<p>請把上一段切到第 23 層，再切到第 24 層。兩份輸出的 shape 一樣，數字有一點不同。作者版設定寫的是 <code>hidden_states[-2]</code>，從尾巴往前數第二份，剛好是第 23 層的輸出。</p>
+<div class="path" aria-label="LLaVA 從第 23 層分支"><span>第 22 層</span><i></i><strong>第 23 層</strong><i></i><span>第 24 層</span><b>取出圖塊給 Projector</b></div>
+<p>接著把第 0 列 CLS 拿掉，保留 576 個圖塊。平常用 CLIP 做整圖搜尋會看到全圖向量，這裡要用每一個位置的 1024 維資訊。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　把不同位置分開交出去，稍後遇到「左邊」這個詞時，還能精確地回頭查。</p>
+</section>
+
+<section id="proj1" data-name="Projector 與 GELU">
+<h2>8. 圖片一列 1024 欄，文字一列 4096 欄，怎麼接？</h2>
+<p>光把短的那列補滿零，只會讓寬度一樣。LLaVA 要學的是「視覺特徵裡的訊號，語言模型怎樣才讀得懂」。第一層先把每個圖塊投影到 4096 維。</p>
+<p class="shape">A = Z · W₁ + b₁<br>[576 × 1024] · [1024 × 4096] + [1 × 4096] → [576 × 4096]</p>
+<p>中間用 GELU。令 Φ(a) 表示標準常態分布落在 a 左側的機率，GELU(a) = a × Φ(a)。負數會被壓小，正數通常留下較多。少了這個非線性步驟，前後兩次線性投影加偏置仍然可以合成一次。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　把 1024 欄映射成 4096 欄，並讓投影器有能力調整不同強度的訊號。</p>
+</section>
+
+<section id="proj2" data-name="投影成視覺 token">
+<h2>9. 讓顏色和位置搭上同一列</h2>
+<p>第二個線性層再組合剛才的 4096 個數。我們把一個值 a 和它的相反數 −a 一起送進 GELU。因為 Φ(−a) = 1 − Φ(a)，所以 GELU(a) − GELU(−a) = a。這個設計讓你追得回原來的正負號。</p>
+<p class="shape">G [576 × 4096] · W₂ [4096 × 4096] + b₂ [1 × 4096] = Zᵥ [576 × 4096]</p>
+<div class="workbook"></div>
+<div id="projected"></div>
+<p>試著換圖。第 0 欄的顏色差會換正負號，第 1 欄的方向仍然左正右負。這些欄位的意思是為了上課特別設計的。真實模型通常會讓許多欄位一起表示一個概念。</p>
+<p class="pain"><b>解決的痛點</b>　每個位置都有一列能直接放進語言模型的視覺向量。不必先把圖塊硬翻成單字。</p>
+</section>
+
+<section id="text" data-name="把問題切成 token">
+<h2>10. 問題裡的「左邊」，究竟是哪一列？</h2>
+<p>先把照片放旁邊。我們問「左邊充電座的指示燈是什麼顏色？請用一個小寫英文單字作答。」為了讓答案正好是一個 token，實際送入下面這句英文。</p>
+<blockquote lang="en">What color is the light on the <mark>left</mark> charging dock? Answer in one lowercase word.</blockquote>
+<p>模型還會收到系統提示、USER、ASSISTANT 等對話格式。程式先在 <code>&lt;image&gt;</code> 前後分開切詞，只在句首加一次 BOS。兩段分別得到 35 和 26 個 ID，中間插入佔位符 −200。這裡的 token 指分詞單位，一個英文單字也可能被拆開。</p>
+<div class="workbook"></div>
+<details><summary>展開實際提示與全部 62 個 ID</summary>
+<pre id="prompt" lang="en"></pre>
+<p>底線符號 ▁ 表示空格邊界，&lt;0x0A&gt; 是換行。文字表裡找不到 −200，所以先跳過它。</p>
+<div id="tokens"></div></details>
+<p>我們把 <code>▁left</code> 的 ID 2175 對應到第 2、3 欄都是 1 的向量。換成 ID 1492 的 <code>▁right</code>，第 3 欄就成了 −1。這樣一來，方向詞就能在後面改變查找的方向。</p>
+<p class="pain"><b>解決的痛點</b>　把人類說的「左邊」變成可計算的向量，也標好圖片該插在哪裡。</p>
+</section>
+
+<section id="merge" data-name="圖文合流">
+<h2>11. 一個圖片佔位符，怎麼變成 576 個位置？</h2>
+<p>把 −200 拿掉，在它原來的位置放進剛才算好的 576 列向量。文字和圖片都已經有 4096 欄，所以只要一段接一段往下排。原始 62 個 ID 中有一個佔位符，總長度就是 62 − 1 + 576 = 637。</p>
+<figure>
+<div class="sequence"><span>前文<br>35 列</span><strong>圖片<br>576 列</strong><span>後文<br>26 列</span></div>
+<figcaption>依照實際順序排列，示意寬度為了可讀性做了調整。圖片從第 35 列開始，到第 610 列結束。</figcaption>
+</figure>
+<div class="scroll" tabindex="0"><table><thead><tr><th>要追的東西</th><th>位置怎麼算</th><th>合流後的列</th></tr></thead><tbody>
+<tr><td>左燈</td><td>35 + 294</td><td>329</td></tr>
+<tr><td>右燈</td><td>35 + 305</td><td>340</td></tr>
+<tr><td>▁left</td><td>35 + 576 + 9</td><td>620</td></tr>
+<tr><td>ASSISTANT 的冒號</td><td>637 − 1</td><td>636</td></tr>
+</tbody></table></div>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　圖和問題共用同一條序列。語言模型原本用來讀前文的注意力，現在也能讀圖片。</p>
+</section>
+
+<section id="lq" data-name="Vicuna 與 RoPE">
+<h2>12. 模型怎麼分清「第幾個位置」？</h2>
+<p>接下來換 Vicuna 讀這 637 列。先算 RMSNorm。它直接拿每列的平方平均開根號當尺度，不必先扣掉平均。接著投影成 Q、K、V，這三組權重各自都是 4096 × 4096，沒有偏置。</p>
+<p class="shape">X [637 × 4096] → RMSNorm → Q、K、V 各 [637 × 4096]<br>每頭 128 維，拆成 [32 × 637 × 128]。</p>
+<p>圖塊早已帶著二維位置。現在圖文排成一串，還要知道兩個 token 在這串序列裡相隔多遠。RoPE 按位置旋轉 Q 和 K，V 保持原樣。兩個向量做內積時，旋轉角度的差就會影響分數。</p>
+<p class="formula">同一頭第 i、i + 64 欄配成 (a, b)<br>θ = 位置 p × 10000<sup>−i/64</sup><br>u = a cos θ − b sin θ<br>v = a sin θ + b cos θ</p>
+<p>把算式切到「RoPE」。本例的 Q 和 K 訊號落在第 63 欄，跟第 127 欄配對。觀察最後的冒號和 left，兩者差了 16 個位置，角度也會跟著有一點差距。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　相同的字放在不同位置，彼此的注意力分數可以隨距離改變。</p>
+</section>
+
+<section id="la" data-name="因果注意力">
+<h2>13. 先找到 left，再找到左燈</h2>
+<p>現在盯著第 636 列。這是 ASSISTANT 後面的冒號，接下來就輪到模型回答。它要從前面找出兩條不同的線索。</p>
+<ol><li><strong>第 1 層找方向。</strong> 冒號的 Q 和方向詞的 K 很合拍。第 620 列的 V 把「往左看」交給冒號，輸出投影把這個訊號存進第 5 欄。</li>
+<li><strong>第 2 層找顏色。</strong> 用第 5 欄做新的 Q，跟圖片的位置訊號比對。這次冒號偏向第 329 列，從它的 V 讀走顏色差，放進第 6 欄。</li></ol>
+<p>這是教學權重安排的分工。請切到第 2 層，再試試交換燈色。模型仍在找同一個位置，從那個位置拿到的顏色卻變了。</p>
+<figure><div id="weights"></div><figcaption>第 0 頭，最後一列的注意力。列出四個位置，機率的分母包含全部 637 個位置。</figcaption></figure>
+<p>分數矩陣 S 的每一列是一個提問者，每一欄是一個可查看的位置。加上因果遮罩 M，讓未來位置的分數變成 −∞，取 exp 就得到 0。第 329 列看不到第 620 列，最後的第 636 列則能看見前面所有位置和自己。</p>
+<p class="formula">S = Q′ · K′ᵀ ÷ √128　[32 × 637 × 637]<br>P = softmax(S + M)<br>C = P · V　[32 × 637 × 128]<br>R = X + 合併各頭的 C · W<sub>O</sub>　[637 × 4096]</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　讓回答位置先讀問題，再按問題挑圖塊，同時避免偷看還沒生成的字。</p>
+</section>
+
+<section id="ffn" data-name="SwiGLU 與殘差">
+<h2>14. 拿到顏色以後，哪些資訊要留下來？</h2>
+<p>剛剛的注意力跨位置讀資料。換到前饋網路，每一列各自處理自己拿到的數。先把 R 做 RMSNorm，叫作 U。接著讓 U 同時走兩條路，一邊準備內容，另一邊控制每一格該乘多少。</p>
+<p class="formula">G = U · W<sub>gate</sub>，A = G ⊙ σ(G)<br>B = U · W<sub>up</sub>，H = A ⊙ B<br>D = H · W<sub>down</sub>，X′ = R + D</p>
+<p class="shape">兩條支線都從 [637 × 4096] 變成 [637 × 11008]，逐格相乘後，再乘 [11008 × 4096] 回到 [637 × 4096]。</p>
+<p>這個組合叫 SwiGLU。注意 SiLU 的門值也可能大於 1 或小於 0。切到「逐元素相乘」，可以直接比較哪些數被放大或縮小。</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　逐格調節特徵，最後再加回原本的 R，讓剛讀到的方向和顏色能繼續傳下去。</p>
+</section>
+
+<section id="norm" data-name="第 32 層與 RMSNorm">
+<h2>15. 跑完 32 層，拿哪一列去選字？</h2>
+<p>第 12 到 14 步合起來就是一層 Decoder。下一層會拿上一層的 X′ 當輸入。本例從第 3 層開始，把注意力輸出投影的有效係數降到 0.004，每次只調整一點。你可以在前面任一段選第 32 層查看最後的結果。</p>
+<p>32 層走完，再對整張表做一次 RMSNorm。要預測下一個詞，接下來只需最後一列。看它的第 6 欄，換圖前後的正負號會決定哪個顏色得分較高。</p>
+<p class="shape">[637 × 4096] → RMSNorm → 取第 636 列 → [1 × 4096]</p>
+<div class="workbook"></div>
+<p class="pain"><b>解決的痛點</b>　把已經讀完圖片和問題的最後一列，整理到適合比較詞彙分數的尺度。</p>
+</section>
+
+<section id="head" data-name="選出第一個詞">
+<h2>16. 32,000 個候選，誰的分數最高？</h2>
+<p>用最後這一列乘上獨立的輸出權重。每個詞拿到一個分數，叫作 logit。教學權重讓 red 和 green 讀同一個顏色差，但係數分別是 +0.48 和 −0.48。結束符號則看第 7 欄。</p>
+<p class="shape">h [1 × 4096] · W<sub>LM</sub> [4096 × 32000] = logits [1 × 32000]</p>
+<p>剩下 31,997 個候選的分數設為 0，對分母仍有貢獻，因為 exp(0) = 1。把下方的數帶進去，就可以重算第一個詞的機率。</p>
+<p class="formula">分母 = exp(z<sub>red</sub>) + exp(z<sub>green</sub>) + exp(z<sub>EOS</sub>) + 31,997<br>P(red) = exp(z<sub>red</sub>) ÷ 分母</p>
+<div id="first-result"></div>
+<p id="answer" class="verdict" aria-live="polite"></p>
+<div class="workbook"></div>
+<p>這次用貪婪解碼，每輪都挑最高分。Softmax 不會改變排名，卻能讓我們看懂其他詞分走了多少機率。這些機率只屬於這套教學權重。</p>
+<p class="pain"><b>解決的痛點</b>　把人看不懂的 4096 個特徵，轉回分詞表裡能直接讀出來的單字。</p>
+</section>
+
+<section id="cache" data-name="KV Cache 與停止">
+<h2>17. 已經答出顏色，模型怎麼知道該停？</h2>
+<p>把剛才選出的 <strong id="chosen"></strong> 送回同一張詞嵌入表，這次只送一列。兩個顏色詞的第 7 欄都設為 1，讓這個只答一個詞的教學模型知道已經作答。停止符號仍然要靠第二次前向運算勝出。</p>
+<p>上一輪每一層都已經存好自己的 K、V。因果遮罩保證舊位置看不到這個新詞，舊的 K、V 不用重算。只對位置 637 的新詞算 Q、K、V，將旋轉後的新 K 和新 V 接到該層快取尾端。</p>
+<figure><div class="cache-line"><span>保留 637 列的 K、V</span><strong>＋ 1</strong></div>
+<figcaption>每一層，K 和 V 各自從 [32 × 637 × 128] 增加到 [32 × 638 × 128]。新 Q 只有 [32 × 1 × 128]，分數只需 [32 × 1 × 638]。</figcaption></figure>
+<p>可以逐層查看第二輪的運算。最後五組算式固定接在第 32 層之後，依序做最終正規化、取末列、算分數、轉機率、選詞。</p>
+<div class="workbook"></div>
+<div id="second-result"></div>
+<p id="stop" class="verdict"></p>
+<p>分詞表把 ID 2 定義成 EOS。解碼器遇到它就停止，螢幕上只留下顏色詞。我們也把 638 列從頭重算一次，比較全部 32,000 個分數，這張圖的最大絕對差是 <strong id="difference"></strong>，來自浮點運算的微小差異。</p>
+<p class="pain"><b>解決的痛點</b>　每多答一個詞，只需替新位置計算，還能讓模型自己選出停止訊號。</p>
+<h3>回到兩台充電座</h3>
+<p>剛才換了燈色，方向詞沒有變，所以模型仍去找同一格。反過來保留圖片，把問題中的 left 換成 right，查找方向就會反過來。我們實際跑了這四種組合。</p>
+<table><thead><tr><th>輸入圖片</th><th>問左邊</th><th>問右邊</th></tr></thead><tbody>
+<tr><td>A　左紅、右綠</td><td>red</td><td>green</td></tr>
+<tr><td>B　左綠、右紅</td><td>green</td><td>red</td></tr></tbody></table>
+<p>這就是一開始那個問題的關鍵。圖塊保留「哪裡有什麼」，問題指出「要看哪裡」，兩者在注意力裡相遇，才有辦法把那一格的顏色說出來。</p>
+<a class="start" href="#story">回到開頭，換另一張圖試試</a>
+</section>
+
+<footer>
+<h2>原始資料與重算方式</h2>
+<ul>
+<li>初代的圖文指令與線性投影見 <a href="https://arxiv.org/pdf/2304.08485#page=4">Visual Instruction Tuning，圖 1</a>。兩層投影器與解析度比較見 <a href="https://arxiv.org/pdf/2310.03744#page=4">Improved Baselines with Visual Instruction Tuning，表 1</a>。</li>
+<li>尺寸以<a href="https://huggingface.co/liuhaotian/llava-v1.5-7b/blob/main/config.json">作者版 7B 設定</a>、<a href="https://huggingface.co/openai/clip-vit-large-patch14-336/blob/main/config.json">CLIP ViT-L/14</a>及<a href="https://huggingface.co/openai/clip-vit-large-patch14-336/blob/main/preprocessor_config.json">前處理參數</a>為準。</li>
+<li>程式可查<a href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/multimodal_encoder/clip_encoder.py">視覺層選取</a>、<a href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/multimodal_projector/builder.py">投影器</a>、<a href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/llava_arch.py">圖文合流</a>與<a href="https://github.com/huggingface/transformers/blob/v4.31.0/src/transformers/models/llama/modeling_llama.py">語言模型的前向運算</a>。</li>
+<li><a href="https://github.com/chioujryu/ai-notes-mkdocs/tree/v2/tools/llava">下載講義的重算程式與教學權重</a>。圖片和矩陣都預先算好，閱讀時不會下載 7B 參數。</li>
+</ul>
+<a href="../../">回到 VLM / Multimodal</a>
+</footer>
+</main>
+</body>
+</html>

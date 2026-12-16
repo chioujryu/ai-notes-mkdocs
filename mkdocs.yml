@@ -212,7 +212,7 @@ nav:
           - Generative:
               - BLIP: vlm/generative/blip.md
               - BLIP-2: vlm/generative/blip-2.md
-              - LLaVA: vlm/generative/llava.md
+              - LLaVA: vlm/generative/llava/index.html
               - Florence-2: vlm/generative/florence-2.md
               - nanoVLM: vlm/generative/nanovlm.md
               - Qwen2.5-VL: vlm/generative/qwen2.5-vl.md
