@@ -23,16 +23,19 @@ def fixture(name):
     return json.loads((DATA / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def verify_assets(page, url):
+def verify_assets(responses, url):
     # Compare the actual deployed resources, accounting for Windows checkouts.
     for file in DATA.parent.rglob("*"):
-        if not file.is_file() or file.suffix not in {".html", ".css", ".js", ".json", ".png"}:
+        if not file.is_file() or file.suffix not in {".html", ".css", ".js", ".json", ".jpg"}:
             continue
         path = file.relative_to(DATA.parent).as_posix()
-        response = page.request.get(urljoin(url, path))
+        response = responses.get(urljoin(url, path))
+        if path == "index.html" and response is None:
+            response = responses.get(url)
+        assert response is not None, f"Resource not loaded: {path}"
         assert response.ok, (path, response.status)
         local, actual = file.read_bytes(), response.body()
-        if file.suffix != ".png":
+        if file.suffix != ".jpg":
             local = local.replace(b"\r\n", b"\n")
             actual = actual.replace(b"\r\n", b"\n")
         assert hashlib.sha256(local).digest() == hashlib.sha256(actual).digest(), path
@@ -165,8 +168,11 @@ def check_scores(page):
 def exercise(page, base, device, screens):
     url = urljoin(base, LESSON)
     errors = []
+    responses = {}
 
     def capture(response):
+        if response.url.startswith(url):
+            responses[response.url] = response
         if response.url.startswith(url) and response.status >= 400:
             errors.append(f"{response.status} {response.url}")
 
@@ -189,6 +195,8 @@ def exercise(page, base, device, screens):
     expect(page.locator("#digits")).to_have_value("4")
     expect(page.locator('button[data-variant="A"]')).to_have_attribute("aria-pressed", "true")
     expect(page.locator('button[data-variant="B"]')).to_have_attribute("aria-pressed", "false")
+    page.wait_for_function("document.querySelector('.opening img').complete", timeout=90000)
+    assert page.locator(".opening img").evaluate("img => img.naturalWidth === 1881")
     snapshot("story")
 
     # Landing in a chapter without an operation selector must keep keyboard focus.
@@ -196,7 +204,7 @@ def exercise(page, base, device, screens):
     page.locator('#diagram a[data-target="merge"]').press("Enter")
     check_step(page, "merge")
     assert page.evaluate("document.activeElement.closest('#merge') !== null")
-    page.go_back()
+    page.go_back(wait_until="domcontentloaded")
     check_step(page, "story")
 
     page.locator("#next").click()
@@ -250,7 +258,7 @@ def exercise(page, base, device, screens):
     check_scores(page)
     snapshot("scores")
     if device == "desktop":
-        verify_assets(page, url)
+        verify_assets(responses, url)
         # A tall, cold deep link must remain on scores while its table arrives.
         page.set_viewport_size({"width": 1440, "height": 1200})
         page.goto(url + "#scores", wait_until="domcontentloaded")
