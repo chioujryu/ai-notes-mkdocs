@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cross Entropy 交叉熵｜一條刮痕的代價 · AI Notes</title>
+<meta name="description" content="從手機外殼檢測出發，手算分類頭、Softmax、LogSoftmax、負對數概似和交叉熵。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="cross-entropy" data-a="正面光" data-b="側光">
+<main>
+<section id="story" data-block="照片 → ResNet-50" data-shape="32 × 2048">
+  <h1>漏掉一道刮痕，交叉熵怎麼算？</h1>
+  <p class="lead">手機就要裝箱了。機器判定外殼正常，品管員卻把它轉了個角度，指著背蓋上的細線說「這支得留下來」。</p>
+  <div data-visual="opening"></div>
+  <p>如果只記答對或答錯，模型給刮傷 49% 和 1%，只要正常都排第一，成績就一樣。品管想知道模型離正解還有多遠。<strong>交叉熵（Cross Entropy，CE）會看模型留給正確答案多少機率。</strong></p>
+  <p>試著在頁首切換光線。同一支手機、同一組分類權重，改變的是相機拍到的細節。以下只允許一個主判定，欄位依序是正常、刮傷、髒污。</p>
+</section>
+<section id="head" data-block="全連接層 · Linear" data-shape="32 × 3" data-side="W、b">
+  <h2>照片怎麼變成三個分數？</h2>
+  <p>產線一次讀 32 張 RGB 照片，輸入是 [32, 3, 224, 224]，四軸分別是照片、色彩通道、高、寬。用 ResNet-50 提取特徵，最後一層特徵圖 [32, 2048, 7, 7] 經空間平均池化變成 [32, 2048, 1, 1]，攤平就得到下圖分類頭的輸入 X。</p>
+  <p>手算只看一張，將特徵縮成四項。你可以把它們想成反光、線條、陰影和雜點的標準化讀數。負數代表低於基準。真實網路的 2048 維通常沒有這麼整齊的分工。</p>
+  <p class="formula">Z = X · W + b</p>
+  <p>W 的三欄分別替三個類別打分。先把特徵組合起來，再加上各自的基本分 b。此時分數叫做 <b>logits</b>，可以小於 0，也可以大於 1。</p>
+  <div data-calc></div>
+</section>
+<section id="shift" data-block="減掉列最大值" data-shape="32 × 3">
+  <h2>為什麼三個分數都要先往下移？</h2>
+  <p>接著要做指數運算。要是某個分數高達 1000，直接算 e¹⁰⁰⁰ 會超出常用浮點數的範圍。先減掉同一個數，會把所有權重同時乘上 e<sup>−m</sup>，在分子與分母剛好抵消。</p>
+  <div data-calc></div>
+</section>
+<section id="softmax" data-block="Softmax" data-shape="32 × 3">
+  <h2>把三個分數換成同一張選票</h2>
+  <p>每張照片只能投一票。Softmax 讓三欄加起來等於 1。刮傷那欄拿到的份額，也會受另外兩個分數影響。</p>
+  <p class="formula">pⱼ = exp(zⱼ − m) / Σₖ exp(zₖ − m)</p>
+  <div data-calc></div>
+  <div data-visual="decision"></div>
+</section>
+<section id="logp" data-block="LogSoftmax" data-shape="32 × 3" data-from="shift softmax">
+  <h2>如果機率小到被電腦記成 0 呢？</h2>
+  <p>剛才先算機率，是為了看懂模型的選擇。真正計算時可以從平移後的分數直接走到對數機率。假設某一格落後最高分 2000，exp(−2000) 很可能變成 0，直接取 ln 就得到負無窮大。先把對數展開，這格就能保留原來的差距。</p>
+  <div data-calc></div>
+</section>
+<section id="target" data-block="取出正解的 ln p" data-shape="32 × 1" data-side="人工標籤">
+  <h2>人工標註在哪一步派上用場？</h2>
+  <p>老師知道正解是刮傷，編號 1，也就是第二欄。這時才拿答案來評分。如果挑機率最高的那格，模型越有把握地猜錯，反而越容易拿到好成績。</p>
+  <div data-calc></div>
+</section>
+<section id="result" data-block="NLL → 平均 CE" data-shape="scalar">
+  <h2>把每張照片的代價合成一個數</h2>
+  <p>機率落在 0 和 1 之間，對數會是負值或 0。加上負號後，越有把握地猜錯，代價越高。這個例子每張照片只有一個正解，交叉熵就等於該類別的負對數概似。</p>
+  <p class="formula">ℓ = −Σⱼ yⱼ ln pⱼ = −ln p（刮傷）</p>
+  <div data-calc></div>
+  <div data-visual="curve"></div>
+  <p>側光讓細線更容易看見。即使已經猜對，只要模型還分了一些機率給其他選項，損失就不會是 0。這正是只算正確率看不到的差別。</p>
+</section>
+<article id="practice">
+  <h2>換到你的專案，先看標籤怎麼給</h2>
+  <p>每張照片只有一個主判定，可以用 <code>torch.nn.functional.cross_entropy(logits, target)</code>。傳入 [32, 3] 的原始分數，搭配 [32] 的整數標籤。範例中的 W 把類別放在欄，PyTorch 的 <code>Linear.weight</code> 存成 [3, 2048]，使用前會轉置。</p>
+  <p>如果已經算好 LogSoftmax，就接 <code>nll_loss</code>。把 Softmax 的機率再交給交叉熵會多做一次正規化。若刮傷和髒污能同時成立，改看<a href="../bce-loss/">多標籤 BCE</a>。想看相同計算如何選出一張商品圖，可以接著讀<a href="../clip-siglip/">圖文配對</a>。</p>
+  <h3>延伸閱讀</h3>
+  <p><a href="https://onlinelibrary.wiley.com/doi/10.1002/j.1538-7305.1948.tb01338.x">Shannon（1948）</a>介紹了熵的資訊理論背景。這裡的特徵寬度參考<a href="https://github.com/pytorch/vision/blob/main/torchvision/models/resnet.py">Torchvision 的 ResNet 實作</a>。用法見 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">PyTorch CrossEntropyLoss</a>。在 <a href="https://arxiv.org/html/2601.04720v1">Qwen3-VL-Embedding（2026）</a> 的檢索訓練裡，候選商品也可以扮演這裡的類別。</p>
+</article>
+</main>
+</body>
+</html>

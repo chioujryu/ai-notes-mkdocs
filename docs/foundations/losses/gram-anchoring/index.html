@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gram Anchoring｜DINOv3 怎麼記住影像細節？ · AI Notes</title>
+<meta name="description" content="把列車照片切成四個 patch，逐步比較教師與學生的單位向量、Gram 矩陣和 DINOv3 輔助損失。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="gram-anchoring" data-a="關係保留" data-b="天空混入">
+<main>
+<section id="story" data-block="Patch 特徵" data-shape="1 × 256 × 4096" data-side="教師特徵">
+<h1>DINOv3 認得列車，還找得到車頂嗎？</h1>
+<p class="lead">你想把列車後面的天空換成夕陽。模型答得出「照片裡有列車」，但選取天空時，車窗也跟著亮起來。對修圖的人來說，模型還得分得出哪幾塊屬於同一片天空。</p>
+<div data-visual="opening"></div>
+<p>DINOv3 團隊觀察到，模型訓練久了，整張圖的辨識表現和局部細節的品質有時會分開走。他們保留一個較早、還能分清局部細節的版本，當作 <strong>Gram 教師</strong>。讓現在的模型當學生，比較兩者怎麼判斷區塊之間的關係。</p>
+<p>這一課從兩個模型對同一張圖輸出的 patch 特徵開始。用 DINOv3 ViT-7B 的尺寸來看，256 × 256 的圖切成邊長 16 的小塊，共 (256 ÷ 16)² = 256 塊，每塊有 4096 個特徵。只取影像區塊，排除整張圖的 CLS 和額外的儲存 token。</p>
+</section>
+
+<section id="norm" data-block="L2 正規化" data-shape="256 × 4096">
+<h2>先把長度的影響拿掉</h2>
+<p>只看兩個數字組成的向量。向量 (3, 4) 和 (6, 8) 朝同一個方向，但第二個長了一倍。直接拿去做內積，長的那個會占優勢。先除以自己的長度，就能專心比較方向。</p>
+<p>練習版把圖分成 4 塊，每塊只留 2 個特徵。拿掉唯一的批次軸後，每個模型都有一張 4 × 2 的表。第 1、2 列是天空，第 3、4 列是車身。切換到 B 時，只替換學生的第 2 列。</p>
+<div data-calc></div>
+<p>看看教師的第 2 列。兩個分量的平方是 16 和 9，加起來等於 25，長度就是 5。除以 5 之後，方向保留了，長度變成 1。</p>
+</section>
+
+<section id="teacher" data-block="教師 Gram" data-shape="256 × 256">
+<h2>教師怎麼判斷哪兩塊相像？</h2>
+<p>把單位向量排成矩陣 Z，右邊乘上自己的轉置。得到的 Gram 矩陣 G 就是一張關係表。想知道第 1 塊和第 2 塊有多像，只要看第 1 列第 2 欄。</p>
+<p class="formula">G = Z · Zᵀ</p>
+<div data-calc></div>
+<p>老師把兩塊天空的相似度算成 0.8，兩塊車身是 0.6。再看對角線，每一塊都在跟自己比，這四個非零向量的相似度都是 1。</p>
+</section>
+
+<section id="student" data-block="學生 Gram" data-shape="256 × 256" data-from="norm">
+<h2>學生的特徵長得不一樣，也能答對嗎？</h2>
+<p>回到學生的 Z，照同一個順序建立關係表。選 A 看第一列，教師用 (1, 0)，學生用 (0, 1)。如果直接扣兩個向量，這裡已經有誤差了。換成比較各自的關係表，結果會怎樣？</p>
+<div data-calc></div>
+<p>在 A 裡，學生的四個單位向量都從教師的方向逆時針轉了 90 度。彼此的夾角沒變，兩張表也就一樣。切到 B，第 2 塊的向量卻和第 3 塊完全相同了。</p>
+</section>
+
+<section id="clip" data-block="負值歸零" data-shape="256 × 256" data-from="teacher student">
+<h2>哪些關係要拿來計分？</h2>
+<p>這裡跟著官方 <code>GramLoss</code> 類別的預設選項，把兩張表的負值都改成 0。假設老師給一對區塊 −0.6，學生給 −0.2，這一對就不再扣分。如果老師給 0.8，學生卻給負值，差距還是會算進去。</p>
+<div data-calc></div>
+<div data-visual="heatmaps"></div>
+<p>要分清楚順序。先對向量做內積，再把表裡的負值歸零。若先把特徵中的負數拿掉，向量方向就改了。</p>
+</section>
+
+<section id="error" data-block="關係平方誤差" data-shape="256 × 256">
+<h2>只換掉一塊天空，為什麼會動到六格？</h2>
+<p>切到 B。第 2 塊原本跟第 1 塊很像，現在卻跟第 3 塊重合，連它和第 4 塊的關係也變了。找出第 2 列和第 2 欄，看看這三對關係各出現幾次。</p>
+<div data-calc></div>
+<p>每一對都會出現兩次，因為比較 ② 和 ③，與比較 ③ 和 ②，得到相同的內積。對角線上 ② 跟自己比，仍然是 1，這一格沒有誤差。</p>
+</section>
+
+<section id="result" data-block="Gram MSE" data-shape="scalar">
+<h2>用整張表來平均</h2>
+<p>完整尺寸每張圖有 256 × 256 = 65536 格。手算有 4 × 4 = 16 格，要把沒變的格子也算進分母。這樣每一張圖都按相同規則計分。</p>
+<div data-calc></div>
+<p>A 的損失是 0。B 的三對差距分別是 −0.8、1 和 0.6，平方後合計 0.64 + 1 + 0.36 = 2。上下各出現一次，共 4，最後 4 ÷ 16 = 0.25。這個數字描述局部關係偏離教師多少，不能直接當作分割錯誤率。</p>
+</section>
+
+<article id="practice">
+<h2>讀論文和程式時，核對兩個細節</h2>
+<p><a href="https://arxiv.org/html/2508.10104v1">DINOv3（2025）第 4.2 節式 2</a> 把兩個 Gram 矩陣的差寫成 Frobenius 範數平方，也就是逐格平方後加總。本課依照 <a href="https://github.com/facebookresearch/dinov3/blob/main/dinov3/loss/gram_loss.py">官方 GramLoss 類別</a> 的預設值，先把負相似度歸零，再用 <code>MSELoss</code> 取平均。要和別人的數字比較，先確認這兩個設定。Gram loss 是式 3 的其中一項，這裡沒有把其他訓練目標加進來。</p>
+<p>在 PyTorch 中，對 [B, N, D] 的特徵做 <code>F.normalize(x, dim=-1)</code>，再算 <code>z @ z.transpose(-1, -2)</code>，得到 [B, N, N]。每張圖各有一張表。若把 B 與 N 先攤平，就會多比到不同圖片的區塊。教師和學生也要對準同一片畫面，否則兩邊的第 2 格可能在看不同的東西。</p>
+<p>尺寸可查<a href="https://github.com/facebookresearch/dinov3/blob/main/dinov3/models/vision_transformer.py">官方 ViT-7B 定義</a>。若手上已有人工標好的天空遮罩，想直接衡量預測和標註重疊多少，可回看 <a href="../dice-iou-loss/">Dice 與 IoU</a>。</p>
+</article>
+</main>
+</body>
+</html>

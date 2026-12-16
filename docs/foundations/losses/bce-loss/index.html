@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BCE Loss｜怎麼算一次漏報的代價？ · AI Notes</title>
+  <meta name="description" content="從三筆交易的特徵、logits 與 sigmoid 算到二元交叉熵，再用同一筆交易示範多標籤與穩定算法。">
+  <link rel="stylesheet" href="../assets/lesson.css">
+  <script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="bce-loss" data-a="熟悉裝置" data-b="全新裝置">
+<main>
+<section id="story" data-block="交易特徵" data-shape="64 × 32">
+  <h1>漏掉一筆詐欺，BCE 怎麼算？</h1>
+  <p class="lead">客服打來，客人說第三筆消費根本沒刷過。你翻開紀錄，模型當時只給了大約四成的詐欺機率。如果當時有人用一台新手機付款，模型會多起疑心嗎？</p>
+  <div data-visual="opening"></div>
+  <p>假設超過五成才送人工複查。給 49% 和 1% 都會漏報，但後者幾乎肯定這筆沒問題，錯得更離譜。<b>二元交叉熵</b>（Binary Cross Entropy，BCE）能把這份差別算出來。先留著原本的分數，最後再談門檻。</p>
+</section>
+
+<section id="head" data-block="Linear" data-shape="64 × 1" data-side="W、b">
+  <h2>同一筆交易，換手機差多少？</h2>
+  <p>假設風控系統每批看 64 筆，每筆有 32 個特徵。這裡抽出三筆，第一欄是消費金額比平常多幾個標準差，第二欄是新裝置記號，1 代表新、0 代表用過。先看 A，第三筆只比平常高 0.98 個標準差。</p>
+  <div data-calc></div>
+  <p>加完偏置的分數叫 <b>logit</b>，記成 z。切到 B，第三筆第二欄從 0 變成 1，多了 1.5 分，z 就從 −0.41 變成 1.09。只有輸入變了，權重跟事後查證的標籤都一樣。</p>
+</section>
+
+<section id="probability" data-block="Sigmoid" data-shape="64 × 1">
+  <h2>負分也能換成機率嗎？</h2>
+  <p class="formula">p = σ(z) = 1 ÷ (1 + e<sup>−z</sup>)</p>
+  <p>把 0 分代進去，分母是 1 + 1 = 2，剛好五成。比 0 小就不到五成，比 0 大就超過五成。每一筆都有自己的分母，另一個人多刷一筆卡，不會分走你的機率。</p>
+  <div data-calc></div>
+</section>
+
+<section id="truth" data-block="正確答案機率" data-shape="64 × 1" data-side="標籤 y">
+  <h2>第二筆只給兩成，為什麼反而對？</h2>
+  <p>第二筆確實是本人消費。模型給了約兩成詐欺機率，也就是給了「正常」約八成。<b>每筆都要看模型分給真相的機率 p<sub>t</sub></b>。</p>
+  <p class="formula">p<sub>t</sub> = y ⊙ p + (1 − y) ⊙ (1 − p)</p>
+  <div data-calc></div>
+</section>
+
+<section id="loss" data-block="負對數" data-shape="64 × 1">
+  <h2>哪一筆拖高了整批代價？</h2>
+  <p class="formula">ℓ = −ln p<sub>t</sub> = −[y ln p + (1 − y) ln(1 − p)]</p>
+  <p>因為標籤只有 0 和 1，括號裡一定有一項被乘成 0。現在比較第一筆跟第三筆。兩筆都是真的詐欺，哪一筆拿到比較少的信任？</p>
+  <div data-calc></div>
+  <div data-visual="final"></div>
+</section>
+
+<section id="stable" data-block="BCEWithLogits" data-shape="64 × 1" data-from="head" data-side="標籤 y">
+  <h2>如果電腦把機率算成 1 呢？</h2>
+  <p>假設一筆正常消費拿到 z = 1000。有限的小數位數會讓 sigmoid 看起來剛好是 1，再算 −ln(1 − 1) 就出問題了。換條路，從原本的分數直接算同一份代價。</p>
+  <p class="formula">ℓ = max(z, 0) − yz + ln(1 + exp(−|z|))</p>
+  <p>這式子從哪來？把 sigmoid 代進 BCE，整理成 ln(1 + e<sup>z</sup>) − yz。當 z ≥ 0，把 e<sup>z</sup> 提出來，第一項就變成 z + ln(1 + e<sup>−z</sup>)。當 z &lt; 0，原來的指數已經夠小。把兩種情況合起來，就得到上式。</p>
+  <div data-calc></div>
+  <p>回到極端的正常消費，y = 0。代入得到 1000 − 0 × 1000 + ln(1 + e<sup>−1000</sup>) ≈ 1000。即使指數項小到電腦只留 0，答案仍然有限。</p>
+</section>
+
+<section id="multi" data-block="雙標籤分支" data-shape="64 × 2" data-from="story" data-side="兩個標籤">
+  <h2>一筆消費可以有兩個「是」嗎？</h2>
+  <p>另外抽出第一筆。銀行還想知道，這筆款項之後會不會遭到拒付？假設調查確認這筆是詐欺，最後也確實遭拒付。新任務需要兩欄輸出，左邊問詐欺，右邊問拒付。讓兩欄共用同一份輸入，換上兩欄的權重與偏置。</p>
+  <div data-calc></div>
+  <p>兩欄各自回答一個問題。若硬用 softmax 讓兩欄合計 100%，第一欄越肯定，第二欄就只好越不肯定。這不符合兩件事可以同時發生的情境。</p>
+</section>
+
+<section id="result" data-block="分別取平均" data-shape="scalar × 2" data-from="loss stable multi">
+  <h2>平均時到底要除以幾？</h2>
+  <p>單標籤的兩種算法只是互相驗算，取其中一份就好。雙標籤的小題另外計分。假設沒有權重、沒有漏填標籤，直接數參與計算的格子。</p>
+  <div data-calc></div>
+  <p>切回 A，三筆的平均約 0.4155。切到 B，降到約 0.2058。下降來自第三筆多了一條線索。這只能解釋這三筆的算例，還得用另一批交易檢查誤報率和漏報率。</p>
+</section>
+
+<article id="practice">
+  <h2>接到模型時，先看最後一層</h2>
+  <p>在 PyTorch，若模型直接給 z，使用 <code>torch.nn.BCEWithLogitsLoss()(z, y.float())</code>。形狀要一致，例如都為 [64, 1] 或 [64, 2]。函式已經把 sigmoid 算進去，再套一次會改變結果。手上只有機率 p 時，可用 <code>torch.nn.BCELoss()(p, y.float())</code>。</p>
+  <p>如果一張圖只能選一個互斥類別，回去看<a href="../cross-entropy/">多分類交叉熵</a>。如果一萬筆裡有大量一眼就能辨認的正常交易，下一課用 <a href="../focal-loss/">Focal Loss</a> 看看每筆對總和的影響。</p>
+  <p>用 0 和 1 描述事件發生的機會，可以回看 <a href="https://academic.oup.com/jrsssb/article/20/2/215/7027376">Cox（1958）的二元資料研究</a>。<a href="https://arxiv.org/pdf/1804.02767">YOLOv3（2018）第 2.2 節</a>也讓每個類別各自判斷，訓練時用 BCE。例如同一個人可以同時有「人」和「女性」兩個標籤。近年的 <a href="../clip-siglip/">SigLIP（2023）</a>則把問題換成每一組圖片和文字是否配對。</p>
+  <p>對照官方文件的<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html">穩定算法、多標籤與平均方式</a>及<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BCELoss.html">機率輸入規格</a>。</p>
+</article>
+</main>
+</body>
+</html>

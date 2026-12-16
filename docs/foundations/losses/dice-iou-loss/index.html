@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dice / IoU Loss｜刮痕畫歪一格，差多少？ · AI Notes</title>
+  <meta name="description" content="把小面積刮痕變成像素機率，逐步算 soft Dice、IoU 與空遮罩的處理方式。">
+  <link rel="stylesheet" href="../assets/lesson.css">
+  <script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="dice-iou-loss" data-a="對準刮痕" data-b="右偏一格">
+<main>
+<section id="story" data-block="像素特徵" data-shape="1 × 32 × 512 × 512">
+  <h1>刮痕畫歪一格，Dice 和 IoU 差多少？</h1>
+  <p class="lead">檢查手機背蓋時，產線要知道刮痕在哪裡，才能放大複查。假設照片裡只有 1% 的像素是刮痕，模型把整張都塗成背景，還能答對 99%。拿這樣的結果去找刮痕，作業員連該看哪裡都不知道。</p>
+  <div data-visual="opening"></div>
+  <p>把畫面放大到只剩一小段。A 把線畫在對的地方，B 往右偏了一格。兩條線一樣粗、也一樣長。<b>我們想量的是模型畫到正確位置的份量。</b></p>
+</section>
+
+<section id="head" data-block="1 × 1 卷積" data-shape="1 × 1 × 512 × 512" data-side="W、b">
+  <h2>每個位置都要回答「這裡有刮痕嗎？」</h2>
+  <p>從分割模型最後一層的輸入開始。假設一次看一張 512 × 512 的特徵圖，每個位置有 32 個數。四個軸依序是批次、通道、高、寬。用一個 1 × 1 卷積，把 32 個數合成一個分數。每個位置都用同一套權重，所以可以排成 512 × 512 = 262,144 列，一次相乘。</p>
+  <p>手算用高 3、寬 4 的小圖，只留一個通道記錄細線強度。2 代表強，0 代表弱。切換到 B，強訊號移到第三欄，人工標記仍在第二欄。</p>
+  <div data-calc></div>
+</section>
+
+<section id="soft" data-block="Sigmoid" data-shape="1 × 1 × 512 × 512">
+  <h2>多一點把握，也要算進去</h2>
+  <p>如果先用 0.5 畫線，0.51 和 0.99 都變成 1，看不出差異了。我們改用 <b>soft</b> 算法，保留每格的機率 P = 1 ÷ (1 + exp(−z))。人工遮罩 Y 仍然只有 0 或 1。</p>
+  <div data-calc></div>
+</section>
+
+<section id="sizes" data-block="交集與面積" data-shape="I, S" data-side="遮罩 Y">
+  <h2>拿人工標記來對一對</h2>
+  <p class="formula">交集 I = Σ(P ⊙ Y)<br>面積和 S = ΣP + ΣY</p>
+  <p>把沒有刮痕的格子先蓋掉，留下來的就是交集。再把兩張圖的面積分開算，這樣畫到旁邊的部分也會出現在分母，模型不能靠把整張塗滿拿高分。</p>
+  <div data-calc></div>
+  <p>換到 B，預測面積同樣約 3.285 格，交集卻從約 2.858 格縮到 0.142 格。接下來看看分母有兩種算法。</p>
+</section>
+
+<section id="dice" data-block="Soft Dice" data-shape="scalar" data-side="ε">
+  <h2>Dice 把重疊算兩次</h2>
+  <p class="formula">Dice = (2I + ε) ÷ (S + ε)</p>
+  <p>想像兩張完全對齊的紙片，各三格。面積和是 6 格，交集只有 3 格。把交集乘 2，6 除以 6 才能拿到滿分。這裡用面積直接相加的版本。</p>
+  <div data-calc></div>
+</section>
+
+<section id="iou" data-block="Soft IoU" data-shape="scalar" data-from="sizes" data-side="ε">
+  <h2>IoU 把兩張紙疊成一張</h2>
+  <p class="formula">聯集 U = S − I<br>IoU = (I + ε) ÷ (U + ε)</p>
+  <p>IoU 是 Intersection over Union，也叫 Jaccard。把兩張圖疊好，算總共蓋了幾格，再看兩張都蓋到的部分佔多少。這裡比較像素遮罩，若只有矩形邊界，請看<a href="../ciou-dfl/">偵測框定位</a>。</p>
+  <div data-calc></div>
+</section>
+
+<section id="result" data-block="各自換成損失" data-shape="scalar × 2" data-from="dice iou">
+  <h2>畫對了，為什麼損失還有一點？</h2>
+  <div data-calc></div>
+  <p>A 在有刮痕的格子只給約 95%，在背景還留了約 5%。即使超過五成的格子全對，soft loss 仍然大於 0。B 把線挪開，兩種損失都逼近 1。</p>
+</section>
+
+<article id="practice">
+  <h2>整張都沒刮痕時怎麼算？</h2>
+  <p>假設預測和標記剛好全是 0，I、S、U 都是 0。這課把 ε = 0.00001 同時加到分子和分母，因此兩個分數都是 ε ÷ ε = 1，損失都是 0。若模型多畫一整格，分數就只剩 0.00001 ÷ 1.00001 ≈ 0.00001。評估時也有人略過空圖，報數字之前得先說清楚。</p>
+  <p>PyTorch 可用 <code>p = z.sigmoid()</code> 和 <code>i = (p * y).sum((-2, -1))</code> 逐圖、逐類別算交集。同樣在最後兩軸算面積和，再套上面的公式，最後才取批次平均。先把整批像素合在一起會讓大面積刮痕影響更多。</p>
+  <p><a href="https://arxiv.org/abs/1606.04797">V-Net（2016）</a>用 Dice 的變體處理前景很少的體積分割，原式分母含平方。本課採一次方，並明列兩種分數的平滑方式。對照 <a href="https://github.com/Project-MONAI/MONAI/blob/dev/monai/losses/dice.py">MONAI 的 DiceLoss</a> 時，注意平方、Jaccard、平滑常數和批次設定都會影響結果。想再檢查每格的分類信心，可以一起看 <a href="../bce-loss/">BCE</a>。</p>
+</article>
+</main>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InfoNCE、CLIP 與 SigLIP，怎麼讓圖文配對？ · AI Notes</title>
+<meta name="description" content="用紅鞋、藍鞋和提袋組成三對商品，逐步算出雙向 InfoNCE 與 SigLIP，再看 SigLIP 2 和 Qwen3-VL-Embedding 如何應用這些目標。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="clip-siglip" data-a="藍色跑鞋" data-b="輕量跑鞋">
+<main>
+<section id="story" data-block="影像與文字特徵" data-shape="3×768，3×512">
+<h1>藍鞋分數上升，怎麼還輸給紅鞋？</h1>
+<p class="lead">你在測試鞋店的搜尋功能。紅鞋和藍鞋用了同一種鞋底，照片看起來很像。店員想把藍鞋的標題從「藍色跑鞋」換成「輕量跑鞋」。他說改完之後，標題和藍鞋的相似度還更高。這樣就能放心上架嗎？</p>
+<div data-visual="opening"></div>
+<p>想像每句文案都是一次搜尋，候選就是眼前這三張照片。藍鞋分數變高，紅鞋可能漲得更多。這就是 <strong>InfoNCE</strong> 在比較的事。<strong>CLIP</strong> 會把搜尋方向反過來再問一次，<strong>SigLIP</strong> 則把九種圖文組合拆成九道「配不配」的題目。</p>
+<p>先用原文案算一次，再換成「輕量跑鞋」。兩次都把第二句當成藍鞋的官方文案。這個設定稍後會讓你看見商品標籤的盲點。</p>
+</section>
+<section id="head" data-block="雙塔投影" data-shape="兩組 3 × 512" data-side="兩組權重">
+<h2>先讓圖片和文字有一樣多的座標</h2>
+<p>這次從兩個編碼器交給投影層的特徵開始。用 CLIP ViT-B/32 的尺寸，三張圖片各有 768 個特徵，三段文字各有 512 個。圖片投影和文字投影各用一組權重，最後都輸出 512 維，這樣才能比相似度。</p>
+<p>手算時仍保留三件商品，把圖片特徵縮成 4 維、文字特徵縮成 3 維，都投影到 3 維。文案換了，文字編碼器交出的特徵也會跟著換。這裡用事先設計好的數字，讓你能完整算完九種配對。</p>
+<div data-calc></div>
+</section>
+<section id="norm" data-block="L2 正規化" data-shape="兩組 3 × 512">
+<h2>先把長度拉齊，別讓向量長的商品佔便宜</h2>
+<p>如果把同一個向量放大三倍，方向沒變，內積卻也跟著放大三倍。要比較兩個向量指向哪裡，我們先把每個向量的長度調成 1。</p>
+<div data-calc></div>
+<p>你可以拿藍鞋圖片驗算。投影後兩個非零分量是 3 和 4，長度是 √(9 + 16) = 5。除以 5 之後，0.6² + 0.8² = 1。</p>
+</section>
+<section id="score" data-block="內積與溫度" data-shape="3 × 3" data-side="溫度 τ">
+<h2>一次得到九種圖文配對的分數</h2>
+<p>把圖片排成三列，文案轉成三欄。對角線的三格是商店指定的配對，其餘六格是同一批裡的其他商品。這裡用固定溫度做對照，實際 CLIP 會學習分數的縮放倍率。</p>
+<div data-calc></div>
+<p>看第二欄。換成「輕量跑鞋」之後，藍鞋從 3.2 變成約 3.4462。可是紅鞋從 0 跳到約 3.6923，一下子超車了。</p>
+</section>
+<section id="image" data-block="圖找文 InfoNCE" data-shape="3 × 3 → scalar" data-side="正配對">
+<h2>圖找文，三句文案只能選一句</h2>
+<p>先拿一張圖當查詢。InfoNCE 把自己的文案放在分子，分母放進全部候選，連正解也要算在裡面。這和做一次<a href="../cross-entropy/">單選交叉熵</a>很像，只是類別換成了同批文案。</p>
+<p class="formula">第 i 張圖的損失 = −ln [ exp(Z<sub>ii</sub>) ÷ Σ<sub>j</sub> exp(Z<sub>ij</sub>) ]</p>
+<div data-calc></div>
+<p>紅鞋圖和紅鞋文案的分數一直是 4。第二句換掉後，第一列分母變大，所以紅鞋選中自己文案的機率跟著下降。這就是同一列的候選彼此競爭的結果。</p>
+</section>
+<section id="text" data-block="文找圖 InfoNCE" data-shape="3 × 3 → scalar" data-from="score" data-side="正配對">
+<h2>文找圖，換成顧客真正在做的搜尋</h2>
+<p>先前每列都是一張圖。現在換成每列一句話，沿著原本的欄來挑照片。第二列正好回答店員最在意的問題。</p>
+<div data-calc></div>
+<div data-visual="heat"></div>
+<p>從「藍色」改成「輕量」，第二句分給藍鞋的機率從約 92.46% 降到 43.27%。這是模型在這三個候選裡分配的機率，候選換了就會改變。</p>
+</section>
+<section id="siglip" data-block="SigLIP 逐對判斷" data-shape="3 × 3" data-from="score" data-side="標籤與偏置">
+<h2>SigLIP 讓每一對單獨回答「搭不搭」</h2>
+<p>回到同一張分數表 Z，先不要做 Softmax。這次拿出紅鞋照片和紅鞋文案，直接問它們合不合。即使換掉藍鞋的文案，這一對的分數與扣分都不受影響。</p>
+<p class="formula">每對損失 = −ln σ(Y<sub>ij</sub> × (Z<sub>ij</sub> + b))</p>
+<p>一共有三對正例、六對負例。SigLIP 用一個可學的偏置調整判斷門檻。這裡固定 b = −2，原始分數等於 2 的配對就會得到 σ(0) = 0.5。下面的 ±1 寫法等價於用 0 和 1 標籤做<a href="../bce-loss/">二元交叉熵</a>。</p>
+<div data-calc></div>
+<p>請看第一列第二欄。換完文案，紅鞋也很像「輕量跑鞋」，但這一格仍標成負例，扣分就從約 0.1269 增加到 1.8613。於是我們得回頭問，商店真的想把這雙紅鞋當錯誤答案嗎？</p>
+</section>
+<section id="result" data-block="兩種損失各自彙總" data-shape="兩個 scalar" data-from="image text siglip">
+<h2>CLIP 和 SigLIP 各自怎麼算總分？</h2>
+<p>這裡得到兩個可選的訓練目標。CLIP 平均兩個搜尋方向的分數。SigLIP 把九個配對都算進去，再用三張圖片做平均。</p>
+<div data-calc></div>
+<p>看同一個目標在兩種文案之間怎麼變。兩種目標都覺得改標題讓指定配對更難辨認。因為每項用的分母不同，光看兩個損失的絕對大小，無法判斷哪個模型比較好。</p>
+</section>
+<article id="practice">
+<h2>如果紅鞋也很輕，該怎麼辦？</h2>
+<p><strong>先釐清搜尋需求。</strong>如果是核對商品編號，一張圖就該配到指定的文案。如果是顧客在找輕量跑鞋，紅鞋和藍鞋都可能是正解。此時把紅鞋硬標成負例，就是假負例。可以把確認過的正例一併標出，或將不確定的配對排除。SigLIP 也需要正確的標籤，換損失不會自動修好資料。</p>
+<p><strong>檢查程式中的分母。</strong>用 PyTorch 算 CLIP 時，可以把 <code>Z</code> 和 <code>Z.T</code> 各交給一次 <code>F.cross_entropy</code>，三個正解索引都是按順序的 0、1、2。計算 SigLIP 時，把標籤換成 0 和 1，對 <code>Z + b</code> 用 <code>F.binary_cross_entropy_with_logits</code> 並設 <code>reduction="sum"</code>，最後除以圖片數。若直接平均九格，這例的損失就只剩原來的三分之一。</p>
+<h3>近年的模型也遇到同樣的問題</h3>
+<p><a href="https://arxiv.org/html/2502.14786v1">SigLIP 2（2025）</a>保留逐對的 sigmoid 損失，又把圖說生成、自我蒸餾和遮罩預測放進訓練流程。上面算到的是其中的圖文配對部分。</p>
+<p><a href="https://arxiv.org/html/2601.04720v1">Qwen3-VL-Embedding（2026）</a>在第一階段的檢索資料上使用 InfoNCE。它會加入特別難分的負例，還會遮掉疑似假負例的部分比較。想到輕量跑鞋時，就知道分母裡到底放了誰，會直接改變模型收到的訊息。</p>
+<h3>回頭查原始公式</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1807.03748">van den Oord 等人，Contrastive Predictive Coding（2018）</a>的式 (4) 提出 InfoNCE。</li>
+<li><a href="https://arxiv.org/pdf/2103.00020">Radford 等人，CLIP（2021）</a>的圖 3 展開雙向交叉熵，附錄的 ViT-B/32 規格列出投影前後的維度。</li>
+<li><a href="https://arxiv.org/pdf/2303.15343">Zhai 等人，SigLIP（2023）</a>的演算法 1 給出帶正負號的標籤和除以批次大小的寫法。</li>
+</ul>
+</article>
+</main>
+</body>
+</html>

@@ -58,11 +58,16 @@ nav:
   - Foundations:
       - Overview: foundations/README.md
       - Losses:
-          - Cross Entropy: foundations/losses/cross-entropy.md
-          - BCE Loss: foundations/losses/bce-loss.md
-          - Focal Loss: foundations/losses/focal-loss.md
-          - Dice / IoU Loss: foundations/losses/dice-iou-loss.md
-          - MSE MAE Loss: foundations/losses/mse_mae-loss.md
+          - Cross Entropy: foundations/losses/cross-entropy/index.html
+          - Binary Cross Entropy: foundations/losses/bce-loss/index.html
+          - Focal Loss: foundations/losses/focal-loss/index.html
+          - Dice / IoU Loss: foundations/losses/dice-iou-loss/index.html
+          - MSE / MAE / Huber: foundations/losses/mse_mae-loss/index.html
+          - CIoU / DFL: foundations/losses/ciou-dfl/index.html
+          - InfoNCE / CLIP / SigLIP: foundations/losses/clip-siglip/index.html
+          - DPO / SimPO: foundations/losses/dpo-simpo/index.html
+          - Flow Matching: foundations/losses/flow-matching/index.html
+          - Gram Anchoring: foundations/losses/gram-anchoring/index.html
       - Normalization:
           - Overview: foundations/normalization/README.md
           - BatchNorm: foundations/normalization/batchnorm.md

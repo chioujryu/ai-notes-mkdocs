@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CIoU 與 DFL，框一樣為什麼損失不同？ · AI Notes</title>
+<meta name="description" content="從輸送帶上一個包裹的特徵算出四條邊，並用兩組相同期望值的預測看懂 CIoU 與 Distribution Focal Loss。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="ciou-dfl" data-a="邊緣清楚" data-b="左緣反光">
+<main>
+<section id="story" data-block="格點特徵" data-shape="1 × 64">
+<h1>一樣的框，為什麼扣分不同？</h1>
+<p class="lead">包裹經過輸送帶上方的相機。系統要把箱子裁出來讀條碼，偏偏右邊老是少一截。你翻出兩張照片，一張很清楚，另一張的膠帶在反光。奇怪的是，模型在兩張照片上畫的框一模一樣。</p>
+<div data-visual="opening"></div>
+<p>我們先追一個已經配對到這只箱子的格點。<strong>CIoU</strong> 看畫出來的框，檢查它蓋住多少、中心差多遠、長寬比對不對。<strong>DFL</strong> 往前多看一步，檢查模型把每條邊的機率押在哪些位置。兩個框看起來一樣，模型心裡的答案可能差很遠。</p>
+<p>先看清楚的那張，再切到「左緣反光」。換掉的只有一個特徵，模型權重、格點和正確框都不動。這堂課從偵測頭最後一層收到的特徵開始，算到一個正樣本的定位損失。</p>
+</section>
+<section id="head" data-block="1 × 1 Conv" data-shape="1 × 64" data-side="四組權重">
+<h2>一個格點，怎麼給四條邊打分？</h2>
+<p>假設相機畫面縮成 640 × 640，在步幅 16 的特徵圖上，寬高各有 640 ÷ 16 = 40 格。選一個有 64 個輸入通道的偵測頭，特徵張量的 shape 是 <strong>1 × 64 × 40 × 40</strong>，依序是批次、通道、高、寬。取座標 (20, 15) 的特徵，排成一列。</p>
+<p>最後一層 1 × 1 卷積在每個格點都做同一套線性投影。以 16 個距離刻度為例，左、上、右、下各要 16 個分數，合起來是 4 × 16 = 64 個輸出。把權重按邊拆開，每組就能單獨看懂。</p>
+<p>手算時，我們把特徵縮成 2 個、刻度縮成 4 個。第一個特徵固定為 1，第二個記錄反光。這樣就能用同一組權重測試反光的影響。</p>
+<div data-calc></div>
+</section>
+<section id="distribution" data-block="逐邊 Softmax" data-shape="4 × 16">
+<h2>每一條邊都有一張機率表</h2>
+<p>左邊離格心多遠，跟上邊離格心多遠，是兩道不同的題目。假如把全部分數一起做 Softmax，左邊分到的機率越多，上邊就分得越少。因此每列只在自己的刻度間分配機率。</p>
+<div data-calc></div>
+<p>試著只讀第一列。清楚時，1 格拿到 10/16 的機率。反光時，0 格和 3 格合計就拿走了 13/16。這兩種猜法會畫出不同的左邊界嗎？</p>
+</section>
+<section id="decode" data-block="期望距離 → 框" data-shape="1 × 4" data-side="格心與步幅">
+<h2>把四張機率表畫成一個框</h2>
+<p>每個刻度是格心到邊界的距離。用機率當權重，求出每條邊的平均距離，再換回像素。這裡先保留小數，最後才顯示四捨五入的數值。</p>
+<div data-calc></div>
+<p>兩張照片都得到 1.25 格的左距，也就是 20 像素。328 − 20 = 308，剛好壓在正確位置。反光讓模型在兩端猶豫，平均值卻把這件事藏住了。</p>
+</section>
+<section id="ciou" data-block="CIoU" data-shape="scalar" data-side="標註框">
+<h2>CIoU 看框的位置和形狀</h2>
+<p>人工標註的左上角是 (308, 232)，右下角是 (364, 272)。我們先算兩框重疊多少，再看中心和寬高比。就算兩個預測都完全沒碰到包裹，中心距離仍然能提供線索。</p>
+<p class="formula">L<sub>CIoU</sub> = 1 − IoU + ρ² / c² + αv</p>
+<div data-calc></div>
+<p>預測框寬 40、高 60，箱子卻寬 56、高 40。這也說明了為什麼明明中心只差 10 像素，整段條碼仍然沒被裁進來。試著切換照片，這一段的分數完全不動。</p>
+</section>
+<section id="dfl" data-block="DFL" data-shape="4 × 1 → scalar" data-side="標註距離" data-from="distribution">
+<h2>DFL 找出左邊猜得有多離譜</h2>
+<p>回到還沒取平均的四列機率。標註左距是 1.25 格，硬把它當 1 格會少掉 0.25 × 16 = 4 像素。Distribution Focal Loss 把 75% 權重留給 1 格，25% 分給 2 格，這樣 0.75 × 1 + 0.25 × 2 正好等於 1.25。</p>
+<p class="formula">每邊的 DFL = −(1 − f) ln P(k) − f ln P(k + 1)</p>
+<div data-calc></div>
+<div data-visual="bars"></div>
+<p>如果 1 格的機率從 10/16 掉到 1/16，模型在這一格的把握少了十倍。左邊多扣 0.75 × ln(10) ≈ 1.7269，四邊平均後就多了約 0.4317。這是剛才光看框找不到的差別。</p>
+</section>
+<section id="result" data-block="定位損失" data-shape="scalar" data-from="ciou dfl">
+<h2>兩種損失一起看，找到兩個問題</h2>
+<div data-calc></div>
+<p>要追查條碼被切掉，先看框的右界。模型只畫到 348，標註到 364，差了整整 16 像素。要查反光的影響，再回頭看左邊的機率。這次增加的扣分全來自 DFL。</p>
+</section>
+<article id="practice">
+<h2>拿去看偵測器的訓練紀錄</h2>
+<p><strong>先看輸出長什麼樣。</strong>直接輸出四個座標時，可以算 CIoU。每邊輸出一排離散分數時，還能用 DFL 監督那一排。DFL 用相鄰刻度的交叉熵，和處理正負樣本失衡的 <a href="../focal-loss/">Focal Loss</a> 做法不同。</p>
+<p><strong>再對齊單位。</strong>PyTorch 實作可以把每邊的原始分數交給 <code>F.cross_entropy(..., reduction="none")</code>，分別取兩個刻度的損失再加權。標籤若已經在最後一格，就給該格全部權重，別讀到下一格。超出範圍時要對照實作的截斷規則。</p>
+<p><strong>最後查分母。</strong>真實訓練會挑出正樣本、乘上各自的權重並按整批正樣本分數正規化。這裡用單一正樣本加上示範權重，方便只比較反光的影響。上線讀條碼時沒有標註，走到解碼那一步就能拿框來裁圖。</p>
+<h3>論文與實作</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1911.08287">Zheng 等人，Distance-IoU Loss（2019，AAAI 2020）</a> 提出加上中心距離和寬高比的 CIoU。</li>
+<li><a href="https://arxiv.org/abs/2006.04388">Li 等人，Generalized Focal Loss，NeurIPS 2020</a> 的圖 5 和式 (6) 說明為何相同的期望值需要額外的分佈監督。</li>
+<li>對照 Ultralytics 的 <a href="https://docs.ultralytics.com/reference/nn/modules/head/#ultralytics.nn.modules.head.Detect">Detect 輸出通道</a>和 <a href="https://docs.ultralytics.com/reference/utils/loss/#ultralytics.utils.loss.BboxLoss">BboxLoss</a>，可看到使用 DFL 的偵測頭如何合併兩項損失。</li>
+</ul>
+</article>
+</main>
+</body>
+</html>

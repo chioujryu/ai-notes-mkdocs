@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MSE、MAE 與 Huber Loss｜外送晚了十分鐘 · AI Notes</title>
+  <meta name="description" content="用同三張外送訂單，從距離與路口數算到預估時間，逐步比較平方、絕對值和 Huber 兩段公式對離群值的反應。">
+  <link rel="stylesheet" href="../assets/lesson.css">
+  <script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="mse_mae-loss" data-a="如期送達" data-b="多等十分鐘">
+<main>
+<section id="story" data-block="訂單特徵" data-shape="64 × 16">
+  <h1>外送晚了十分鐘，MSE、MAE 和 Huber 怎麼算？</h1>
+  <p class="lead">午餐下單時，手機寫著「預計 24 分鐘送達」。今天巷口突然施工，外送員繞了一大圈，你等到第 34 分鐘才拿到餐。團隊下午開會，想知道這一單該佔整份成績單多少。</p>
+  <div data-visual="opening"></div>
+  <p>有人在意平均差幾分鐘，有人特別怕客人等太久。還有人擔心偶爾一次封路，把平常的表現都蓋過去。<b>拿同一批預測換三種計分方式</b>，就看得出差別。</p>
+</section>
+
+<section id="head" data-block="Linear" data-shape="64 × 1" data-side="W、b">
+  <h2>先算下單那一刻看得到的資訊</h2>
+  <p>假設每批有 64 張訂單，每張有 16 個特徵，包括距離、路口和當時的車流。小算例留下三張訂單，第一欄是公里數，第二欄是有號誌的路口數。模型每公里估 3 分鐘，每個路口再加 1 分鐘，另留 5 分鐘取餐。</p>
+  <div data-calc></div>
+  <p>這個任務要猜的是分鐘數。24 就是 24 分鐘，不必換成機率。封路發生在下單之後，這一層看不到，所以切換 A、B，預估時間都一樣。</p>
+</section>
+
+<section id="error" data-block="預測減實際" data-shape="64 × 1" data-side="送達紀錄 y">
+  <h2>先別急著把正負號拿掉</h2>
+  <p class="formula">r = ŷ − y</p>
+  <p>ŷ 是預估，y 是實際。先算有方向的差，才能看出哪一單讓人多等了。</p>
+  <div data-calc></div>
+  <p>如果一單早到 5 分鐘，另一單晚到 5 分鐘，直接平均會得到 (5 − 5) ÷ 2 = 0。明明兩單都沒猜中，怎麼看起來像完全沒誤差？下面三種方法都能避免正負抵銷。</p>
+</section>
+
+<section id="square" data-block="平方誤差" data-shape="64 × 1">
+  <h2>MSE 讓一次大失準特別顯眼</h2>
+  <p class="formula">MSE = mean(r²)</p>
+  <p>均方誤差（Mean Squared Error）把每筆誤差平方再平均。先保留逐筆結果，待會兒跟其他方法一起算平均。</p>
+  <div data-calc></div>
+  <p>切到 B。第二單差 2 分鐘，第三單差 10 分鐘，原本相差 5 倍。平方後 100 ÷ 4 = 25 倍。若一次大延遲就會帶來很高的賠償成本，這樣的變化值得留意。</p>
+</section>
+
+<section id="absolute" data-block="絕對誤差" data-shape="64 × 1" data-from="error">
+  <h2>MAE 讓每一分鐘都算一分鐘</h2>
+  <p class="formula">MAE = mean(|r|)</p>
+  <p>平均絕對誤差（Mean Absolute Error）把每筆差距轉成正數或 0。B 的第三單仍然是第二單的 10 ÷ 2 = 5 倍。客服問「平均差多久」時，這個數字可以直接用分鐘回答。</p>
+  <div data-calc></div>
+</section>
+
+<section id="huber" data-block="Huber 分段" data-shape="64 × 1" data-from="square absolute" data-side="δ = 2">
+  <h2>Huber 在兩分鐘處換一套算法</h2>
+  <p>先約定 δ = 2 分鐘。差得少時用平方的一半。差距到了兩分鐘就改走直線，之後每多差一分鐘，代價固定再加 2。</p>
+  <p class="formula">|r| &lt; δ　→　r² ÷ 2<br>|r| ≥ δ　→　δ × (|r| − δ ÷ 2)</p>
+  <div data-visual="curves"></div>
+  <p>為什麼要減掉 δ 的一半？試著代入第二單。平方段算出 2² ÷ 2 = 2，直線段算出 2 × (2 − 1) = 2。兩段剛好接在一起，跨過界線時代價不會突然跳一截。</p>
+  <div data-calc></div>
+  <p>切到 B，第三筆算出 2 × (10 − 1) = 18。繞路的影響還在，只是十分鐘的差距不會一路平方到 100。</p>
+</section>
+
+<section id="result" data-block="各自取平均" data-shape="scalar × 3" data-from="square absolute huber">
+  <h2>第三單多等十分鐘，平均被拉高多少？</h2>
+  <div data-calc></div>
+  <p>從 A 換到 B，只有第三單改變。MSE 增加 100 ÷ 3 ≈ 33.33 分鐘²，MAE 增加 10 ÷ 3 ≈ 3.33 分鐘，Huber 增加 18 ÷ 3 = 6 分鐘²。<b>先看同一個算法前後改變多少。</b>三者的尺度和單位有差，不能用最小的數字選贏家。</p>
+</section>
+
+<article id="practice">
+  <h2>上線前，再問一次實際代價</h2>
+  <p>想知道平均差幾分鐘，報 MAE 很直觀。特別在意大誤差可試 MSE，偶發的離群值容易主導結果時可試 Huber。δ 跟目標同單位，若改用秒，這裡的 2 分鐘就要改成 120 秒。三種算法都對早到、晚到一視同仁。如果客人只在意晚到，記得另外記錄延誤的比例和分鐘數。</p>
+  <p>PyTorch 對照同形狀的預測和標籤，分別用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MSELoss.html"><code>nn.MSELoss()</code></a>、<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.L1Loss.html"><code>nn.L1Loss()</code></a>、<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.HuberLoss.html"><code>nn.HuberLoss(delta=2)</code></a>。要看逐筆結果，可加 <code>reduction="none"</code>。設相同的 δ 和 β 時，Huber 是 Smooth L1 的 δ 倍，這一課相差兩倍。</p>
+  <p>分段的想法可追溯到 <a href="https://doi.org/10.1214/aoms/1177703732">Huber（1964）</a>的穩健估計研究。要看模型怎麼預測連續的位置，接著讀<a href="../ciou-dfl/">偵測框的 CIoU 與 DFL</a>。</p>
+</article>
+</main>
+</body>
+</html>

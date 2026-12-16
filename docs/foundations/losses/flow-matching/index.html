@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow Matching｜怎麼教模型預測速度？ · AI Notes</title>
+<meta name="description" content="以 Stable Diffusion 3 的直線路徑為例，從圖像 latent 和雜訊算到速度預測、逐格誤差與 Flow Matching 損失。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="flow-matching" data-a="靠近原圖" data-b="靠近雜訊">
+<main>
+<section id="story" data-block="原圖與雜訊" data-shape="1 × 16 × 128 × 128">
+<h1>Flow Matching 要模型猜哪個速度？</h1>
+<p class="lead">你想教模型畫一張雨夜的街景。訓練集裡有清楚的照片，也能隨手抽一張雜訊。可是沒人拍過一團雜訊慢慢變成街景的過程。模型從哪裡學到中間每一步該怎麼走？</p>
+<div data-visual="opening"></div>
+<p>我們自己把照片和雜訊連成直線。只要指定時間，就能算出那一刻的位置，也知道整條直線的速度。這樣只抽一個時間，就能給模型一道有標準答案的練習題。</p>
+<p>沿用 Stable Diffusion 3 論文的方向，<strong>t = 0 是資料，t = 1 是雜訊</strong>。生成圖片時會反向走。這一課停在訓練時的前向計分，不跑生成迴圈。</p>
+</section>
+
+<section id="mix" data-block="直線內插" data-shape="1 × 16 × 128 × 128" data-side="時間 t">
+<h2>在原圖和雜訊之間挑一個位置</h2>
+<p>照片已由影像編碼器壓成數字，稱為 latent。以 Diffusers 的 SD3 模型預設尺寸為例，一張圖有 16 個通道，每個通道 128 × 128 格。這些數字可以是負的，一格也未必對應一個像素。</p>
+<p>手算只用一張圖、一個通道、2 × 2 格。X₀ 是街景的 latent，ε 是同形狀的雜訊樣本。先選 A，在原圖和雜訊之間走四分之一，再切到 B 走四分之三。</p>
+<p class="formula">Zₜ = (1 − t) X₀ + t ε</p>
+<div data-calc></div>
+<p>快速檢查方向。把 t 換成 0，雜訊項會消失。換成 1，資料項會消失。若兩頭顛倒了，等一下速度的正負號也得反過來。</p>
+</section>
+
+<section id="features" data-block="Patch 特徵" data-shape="4096 × 1152" data-side="時間 t">
+<h2>模型能看到中間的樣子，還得知道現在幾點</h2>
+<p>同一個灰濛濛的數字，可能是原圖本來就暗，也可能是混入很多雜訊。時間 t 能幫模型分辨這兩種情況。不要把乾淨原圖或單獨的雜訊直接塞給預測頭，否則等於把答案送進去。</p>
+<p>在 SD3 的這組設定中，每個 patch 跨 2 × 2 格，整張圖有 (128 ÷ 2)² = 4096 個 patch。主幹還會讀文字條件與時間，每個 patch 輸出 18 × 64 = 1152 個特徵。這裡固定街景描述，改用一個能算到底的小模型。它只把混合後的四個數字與時間放在同一列。</p>
+<div data-calc></div>
+</section>
+
+<section id="head" data-block="速度預測頭" data-shape="1 × 16 × 128 × 128" data-side="權重、偏置">
+<h2>替每一格預測方向和快慢</h2>
+<p>一個真實 patch 裡有 2 × 2 × 16 = 64 個數，所以輸出頭每列要給 64 個速度。練習版只有一個通道，每列輸出四個數。先做矩陣乘法，再加偏置，最後排回格子。</p>
+<div data-calc></div>
+<p>速度可以小於 0，也可能大於 1。這裡直接保留線性輸出的值，讓每格都能往兩個方向走。</p>
+</section>
+
+<section id="target" data-block="目標速度" data-shape="1 × 16 × 128 × 128" data-from="story">
+<h2>回到兩個端點，自己算出正確速度</h2>
+<p>看左上角。原本是 0.8，走到雜訊端變成 −0.4。走完整段花 1 個時間單位，所以速度是 (−0.4 − 0.8) ÷ 1 = −1.2。負號代表這個分量一路往下。其他三格也照這個規則算。</p>
+<div data-calc></div>
+<p>這個 u 只屬於這一對端點。換另一張照片或重抽一次雜訊，速度通常也會換。實際上可能有很多條線經過相近的位置，模型要從許多這樣的練習裡學出可用的速度場。</p>
+</section>
+
+<section id="error" data-block="逐格平方誤差" data-shape="1 × 16 × 128 × 128" data-from="head target">
+<h2>模型在哪一格猜偏了？</h2>
+<p>模型的預測 v 和標準答案 u 現在都有四個數字。拿預測減掉目標，看看哪一格走太快、哪一格走太慢。最後要把誤差合起來，所以先逐格平方。</p>
+<div data-calc></div>
+<div data-visual="errors"></div>
+</section>
+
+<section id="result" data-block="速度 MSE" data-shape="scalar">
+<h2>把四個誤差合成一次練習的成績</h2>
+<p>這裡用最基本的等權重條件式 Flow Matching 目標。完整尺寸有 1 × 16 × 128 × 128 = 262144 個速度分量。手算只有 4 個，平均時分母也要跟著換。</p>
+<div data-calc></div>
+<p>A 和 B 用的是同一對端點與同一組權重。左上角的速度誤差從 0.2 增加到 0.6，平方後從 0.04 變成 0.36。平均會多出 (0.36 − 0.04) ÷ 4 = 0.08。這只能說明這個例子在 B 猜得比較差。</p>
+</section>
+
+<article id="practice">
+<h2>讀生成模型程式時，先找目標</h2>
+<p>這裡的損失還是<a href="../mse_mae-loss/">均方誤差</a>。Flow Matching 指定要學哪個速度場。讀程式時先查時間從哪一頭開始，再看模型輸出代表速度、雜訊還是原圖。三者的 shape 一樣，填錯了也可能跑得動。</p>
+<p>本課的 PyTorch 寫法是 <code>F.mse_loss(v.float(), (noise - x0).float())</code>。若改為從雜訊走向資料，要連同內插式和速度方向一起更換。對多張圖取不同 t 時，把時間整理成 [B, 1, 1, 1]，才會逐張套用到各通道和位置。</p>
+<h3>原論文與實作</h3>
+<p><a href="https://arxiv.org/abs/2210.02747">Flow Matching（2022，ICLR 2023）</a> 說明如何以條件速度做回歸。<a href="https://arxiv.org/abs/2209.03003">Rectified Flow（2022）</a> 介紹以直線連接兩端的做法。<a href="https://arxiv.org/html/2403.03206v1">Scaling Rectified Flow Transformers（2024，式 13）</a> 採用本課的直線方向。</p>
+<p>真實尺寸及還原 patch 的順序可對照 <a href="https://github.com/huggingface/diffusers/blob/main/src/diffusers/models/transformers/transformer_sd3.py">Diffusers 的 SD3Transformer2DModel</a>。<a href="https://github.com/huggingface/diffusers/blob/main/examples/dreambooth/train_dreambooth_lora_sd3.py">SD3 訓練程式</a> 在未轉換輸出時使用 noise − model_input，並可依設定加權。</p>
+</article>
+</main>
+</body>
+</html>

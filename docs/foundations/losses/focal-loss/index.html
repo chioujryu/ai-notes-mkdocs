@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Focal Loss｜一萬筆交易，哪幾筆最值得看？ · AI Notes</title>
+  <meta name="description" content="比較同三筆交易在加權 BCE 與 Focal Loss 的代價佔比，逐步看懂 α 和 γ 的分工。">
+  <link rel="stylesheet" href="../assets/lesson.css">
+  <script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="focal-loss" data-a="γ = 2" data-b="γ = 0">
+<main>
+<section id="story" data-block="交易特徵" data-shape="64 × 32">
+  <h1>一萬筆交易，Focal Loss 怎麼找出難題？</h1>
+  <p class="lead">銀行今天收到一萬筆刷卡紀錄，清查完只找到四筆詐欺。你做了一個專猜「正常」的模型，竟然答對 99.96%。客服最想抓的那四筆，卻一筆也沒抓到。</p>
+  <div data-visual="opening"></div>
+  <p>就算模型已經能辨認大部分正常交易，每筆留下的小額代價也會累積。假設 9,996 筆各留下 0.01，加起來是 99.96。四筆難題各留下 1，總共才 4。能不能讓已經很有把握的題目，少佔一點份量？</p>
+  <p>2017 年 RetinaNet 遇到類似的問題。一張圖片裡大部分候選框都只框到背景。Lin 等人提出 <b>Focal Loss</b>，讓答得又對又有把握的例子少算一些。我們借用這個想法，拿三筆刷卡紀錄算一次。</p>
+</section>
+
+<section id="head" data-block="Linear" data-shape="64 × 1" data-side="W、b">
+  <h2>先固定三筆交易</h2>
+  <p>沿用<a href="../bce-loss/">上一課</a>的 A。從典型的 64 筆、32 欄特徵，縮到兩筆詐欺和一筆正常消費。每列先放消費金額偏離平常幾個標準差，再放裝置是否第一次出現。這三筆是特地挑的，方便看出難易差別。</p>
+  <div data-calc></div>
+  <p>這次切換 A、B 會改變算分規則，輸入、權重、標籤一律保持原樣。</p>
+</section>
+
+<section id="probability" data-block="Sigmoid" data-shape="64 × 1">
+  <h2>模型覺得哪一筆可疑？</h2>
+  <p class="formula">p = 1 ÷ (1 + exp(−z))</p>
+  <p>第一筆是新裝置又刷得多，第三筆只比平常多一些。把分數逐一換成詐欺機率，就看得出模型對兩筆的態度差多少。</p>
+  <div data-calc></div>
+</section>
+
+<section id="truth" data-block="正確答案機率" data-shape="64 × 1" data-side="標籤 y">
+  <h2>第二筆和第三筆，哪筆比較難？</h2>
+  <p>如果只看詐欺機率，第二筆最低。可是它本來就是正常消費，應該看 1 − p。第三筆才是真詐欺，得看 p 本身。這一步把答案對齊，讓三筆可以放在一起比。</p>
+  <div data-calc></div>
+</section>
+
+<section id="loss" data-block="逐筆 BCE" data-shape="64 × 1">
+  <h2>先把原本的代價記下來</h2>
+  <p>用 −ln(p<sub>t</sub>) 計分。第三筆代價最大，很合理。現在先別取平均，接下來每筆要乘的數不一樣。</p>
+  <div data-calc></div>
+</section>
+
+<section id="focus" data-block="難易倍率" data-shape="64 × 1" data-from="truth" data-side="γ">
+  <h2>讓容易的那筆少算一點</h2>
+  <p class="formula">難易倍率 = (1 − p<sub>t</sub>)<sup>γ</sup></p>
+  <p>第一筆大約有九成把握，離 1 只差 0.1。A 把差距平方，0.1 × 0.1 = 0.01，只保留原本約百分之一的代價。第三筆離 1 約 0.6，平方後還有約 0.36。<b>兩筆都縮小了，第一筆縮得多得多。</b></p>
+  <div data-calc></div>
+</section>
+
+<section id="adjust" data-block="類別加權與聚焦" data-shape="64 × 1" data-from="loss focus" data-side="α、y">
+  <h2>同樣是詐欺，為什麼倍率不同？</h2>
+  <p class="formula">α<sub>t</sub> = αy + (1 − α)(1 − y)<br>FL = α<sub>t</sub> (1 − p<sub>t</sub>)<sup>γ</sup> (−ln p<sub>t</sub>)</p>
+  <p><b>α 看類別，γ 調整難易的影響。</b>我們用 α = 0.25，第一筆、第三筆都是詐欺，所以都先乘 0.25。正常交易乘 0.75。這組常見的偵測參數讓你方便對照程式。做風控時，還要以實際漏報和誤報成本來選。</p>
+  <div data-calc></div>
+</section>
+
+<section id="result" data-block="平均與佔比" data-shape="scalar">
+  <h2>第三筆的份量真的變大了嗎？</h2>
+  <div data-calc></div>
+  <div data-visual="final"></div>
+  <p>切到 B，γ = 0，第三筆佔加權 BCE 的 54.3%。切回 A，第三筆佔 92.3%。交易分數根本沒變，變的是每一筆佔整體的比例。拿 A、B 的平均值直接比大小，無法判斷模型有沒有變準。</p>
+</section>
+
+<article id="practice">
+  <h2>什麼時候值得試？</h2>
+  <p>正負例差很多，而且有大量已經會判的簡單背景時，可以把 Focal 和 BCE 放在同一批驗證資料比較。如果困難樣本常常是標錯的資料，先抽查標籤，免得那些錯題佔了大部分份量。</p>
+  <p>重現 A 可用 <code>torchvision.ops.sigmoid_focal_loss(z, y.float(), alpha=0.25, gamma=2, reduction="mean")</code>，直接傳 logits。B 把 γ 改成 0，仍有類別加權。若還要拿掉 α，這個函式可設 <code>alpha=-1</code>。原論文偵測任務另有按正例數正規化的做法，這裡明確採逐格平均。</p>
+  <p>對照 <a href="https://arxiv.org/abs/1708.02002">Lin 等人，ICCV 2017</a>的密集偵測場景與 <a href="https://docs.pytorch.org/vision/stable/_modules/torchvision/ops/focal_loss.html">torchvision 的逐步實作</a>。若你想知道一條刮痕到底塗準幾格，下一課用 <a href="../dice-iou-loss/">Dice 和 IoU</a> 算重疊面積。</p>
+</article>
+</main>
+</body>
+</html>

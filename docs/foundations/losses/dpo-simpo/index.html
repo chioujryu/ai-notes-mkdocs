@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<link rel="icon" href="../../../assets/images/favicon.png">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DPO 與 SimPO｜客服該怎麼回答退票問題？ · AI Notes</title>
+<meta name="description" content="用長短不同的退票回覆，從語言模型輸出層、回答遮罩算到 DPO 和 SimPO 的成對偏好損失。">
+<link rel="stylesheet" href="../assets/lesson.css">
+<script type="module" src="../assets/reader.js"></script>
+</head>
+<body data-lesson="dpo-simpo" data-a="偏向可以" data-b="偏向不行">
+<main>
+<section id="story" data-block="兩個回答" data-shape="2 × 128 × 1536">
+<h1>DPO 與 SimPO 如何替兩個回答打分？</h1>
+<p class="lead">演唱會取消了，主辦單位已公告可以退票。觀眾問客服「我能退票嗎？」機器人寫了兩個版本。「可以退票」和「不行」。客服人員圈了第一句。</p>
+<div data-visual="opening"></div>
+<p>我們手上只有一個選擇，沒有人替回答打分數。要怎麼知道模型有沒有往客服希望的方向走？試試兩種算法。<strong>DPO</strong> 拿一個固定的參考模型來比，<strong>SimPO</strong> 則會問，平均每個詞贏了多少？</p>
+<p>這次把同一個問題接上兩種回答，分別送進目前模型和參考模型。回答已經寫好，模型每次讀到前一個位置，再替下一個詞打分。整堂課只計算這一對回答的損失。</p>
+</section>
+
+<section id="head" data-block="LM head" data-shape="256 × 151936" data-side="輸出權重">
+<h2>問題一樣，第一個詞也該拿到一樣的分數</h2>
+<p>借用 Qwen2.5-1.5B 的尺寸。每個位置有 1536 個特徵，輸出有 151936 欄。假設每句保留 128 個預測位置，兩句攤開就是 2 × 128 = 256 列。這裡從<strong>預測回答的隱藏狀態 H</strong> 開始，問題已經讀完，問題本身的詞不計分。</p>
+<p>手算時把詞表縮成四欄，編號從 0 排到 3。第一句切成「可以｜退票｜EOS」，第二句是「不行｜EOS｜補位」。EOS 表示模型應該停下來。這個切法方便練習，真實的切詞會依模型而異。</p>
+<div data-calc></div>
+<p>核對 H 的第 1、4 列。讀到這裡，模型都只看過問題。從下一列開始，一邊讀過「可以」，另一邊讀過「不行」，兩邊的特徵才分開。A 和 B 只換目前模型預測第一詞時的特徵。</p>
+</section>
+
+<section id="prob" data-block="Softmax" data-shape="256 × 151936">
+<h2>四個候選詞各有多少機會？</h2>
+<p>先別把分數當成機率。一個位置只能接一個詞，所以要讓同一橫列的機率加起來等於 1。兩個模型各算各的。</p>
+<div data-calc></div>
+</section>
+
+<section id="pick" data-block="取詞與遮罩" data-shape="2 × 128" data-side="詞號、遮罩">
+<h2>每列只取一句話真正用到的那個詞</h2>
+<p>假設模型最想說「不行」，我們還是要查出它給「可以」多少機率。直接選最高分，根本評不到客服圈的回答。依照剛才的詞號取值，再用 1 表示要計分，0 表示跳過。</p>
+<div data-calc></div>
+<p>注意右下角。補位雖然也算出了機率，乘上 0 後就不會影響整句分數。EOS 會影響，因為說完就停也是回答的一部分。</p>
+</section>
+
+<section id="totals" data-block="逐句加總" data-shape="2 × 1">
+<h2>一句話有好幾個詞，要怎麼合成一個數？</h2>
+<p>一句話的機率是各步條件機率的乘積。取 ln 之後，乘法變成加法。這樣長句也不用一路乘出極小的數。這些分數通常是負的，越接近 0，模型越可能說出這句話。</p>
+<div data-calc></div>
+</section>
+
+<section id="dpo" data-block="DPO 差距" data-shape="1 pair" data-side="β">
+<h2>DPO 看的是偏好改了多少</h2>
+<p>如果參考模型本來就很常說「不行」，光看目前模型說「不行」的機率，還看不出偏好改了多少。把每句話都跟參考模型的同一句比一次，就有了共同起點。</p>
+<p class="formula">u = β × [(選中 − 參考選中) − (落選 − 參考落選)]</p>
+<div data-calc></div>
+<p>即使兩句的機率都下降，只要落選那句降得更多，u 仍可能大於 0。DPO 比較的是相對變化。</p>
+</section>
+
+<section id="simpo" data-block="SimPO 差距" data-shape="1 pair" data-side="長度、β、γ" data-from="totals">
+<h2>SimPO 把長短不同的回答拉到每個詞來看</h2>
+<p>回到同一組句分數。「可以退票」多了一個詞，也就多加了一個負數。把每句的總分除以有效詞數，能看出模型平均每一步有多肯定。這條路省下參考模型，另設一個希望贏過的差距 γ。</p>
+<p class="formula">v = β × (選中總分 ÷ 3 − 落選總分 ÷ 2) − γ</p>
+<div data-calc></div>
+</section>
+
+<section id="result" data-block="負對數機率" data-shape="2 scalars" data-from="dpo simpo">
+<h2>過了各自的門檻，損失就會小於 ln 2</h2>
+<p>兩種方法都用 −ln σ(差距) 收尾。差距等於 0 時，σ(0) = 0.5，損失等於 ln 2 ≈ 0.6931。客服圈的答案越占優勢，差距越大，損失越小。</p>
+<div data-calc></div>
+<div data-visual="final"></div>
+<p>從 A 切到 B。模型改成偏向「不行」，兩種損失都變大。要看哪個版本更符合偏好，請在同一種損失裡比較 A、B。兩種方法用的 β 與門檻不同，數字較小的一欄未必代表模型較好。</p>
+</section>
+
+<article id="practice">
+<h2>換成自己的客服資料</h2>
+<p>每筆保留問題、選中回答、落選回答。若已有參考模型或事先存好的參考分數，可以試 DPO。若記憶體吃緊，可以試 SimPO，並另外檢查長短回答的表現。兩者都需要有效的偏好配對。</p>
+<p>用 PyTorch 時，先把 logits 和下一個詞的標籤對齊。用 <code>log_softmax(dim=-1)</code> 後以 <code>gather</code> 取詞，遮住問題與補位。若標籤用 −100 當忽略值，取詞前先換成合法索引。沒有有效回答的資料先移除，避免平均時除以 0。最後用 <code>-F.logsigmoid(margin)</code> 計算每一對損失，再取批次平均。</p>
+<h3>原論文與模型尺寸</h3>
+<p><a href="https://arxiv.org/abs/2305.18290">DPO（2023，式 7）</a> 和 <a href="https://arxiv.org/html/2405.14734v3">SimPO（2024，式 6）</a> 給出上述兩種偏好目標。<a href="https://arxiv.org/html/2407.21783v3">Llama 3 報告第 4.1.4 節</a> 記錄了實際使用的 DPO 變體。輸出尺寸取自 <a href="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct/blob/main/config.json">Qwen2.5-1.5B 設定</a>。</p>
+<p>想弄清楚為什麼要取負對數，可以回看<a href="../cross-entropy/">交叉熵</a>和<a href="../bce-loss/">二元交叉熵</a>。</p>
+</article>
+</main>
+</body>
+</html>
