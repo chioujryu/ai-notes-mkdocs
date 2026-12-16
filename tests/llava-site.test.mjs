@@ -84,6 +84,10 @@ test('all workbook shapes, full-support projections and ellipses are consistent'
   for(const {chapters} of lessons) for(const group of Object.values(chapters).flat(2)){
     assert.ok(group.title && group.note && group.lines.length);
     for(const line of group.lines){
+        if (line[1]==='÷' && line[2].name==='列和') {
+          assert.deepEqual(line[0].shape,line[4].shape);
+          assert.deepEqual(line[2].shape,[...line[0].shape.slice(0,-1),1]);
+        }
       for (const x of line.filter(x=>typeof x!=='string')){
         assert.ok(x.name&&x.shape.every(d=>d>0&&Number.isInteger(d)));
         assert.ok(x.v.length && x.v.every(r=>r.length===x.v[0].length));

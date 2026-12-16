@@ -16,11 +16,11 @@ function junction(x,y) {
   return `<circle cx="${x}" cy="${y}" r="2.5" fill="${ink}"/>`;
 }
 
-function drawNode({step,op,x,y,w,h,name,fill,detail},active) {
+function drawNode({step,op,layer,x,y,w,h,name,fill,detail},active) {
   const mid = y+h/2;
   const marker = active ? `<path d="M${x+3} ${mid-5}l6 5-6 5Z" fill="${accent}"/>` : '';
   return `<a href="#${step}" data-target="${step}"${op ? ` data-op="${op}"` : ''}
-    aria-label="${name}${detail?'，'+detail:''}"${active?' aria-current="step"':''}>
+    ${layer ? `data-layer="${layer}" ` : ''}aria-label="${name}${detail?'，'+detail:''}"${active?' aria-current="step"':''}>
     <rect class="outline" x="${x}" y="${y}" rx="3" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}"/>
     ${marker}${label(x+w/2,mid-(detail?9:0),name)}
     ${detail ? label(x+w/2,mid+9,detail,13,500) : ''}
@@ -30,8 +30,8 @@ function drawNode({step,op,x,y,w,h,name,fill,detail},active) {
 function drawing(id) {
   const nodes=[];
   function block(key,cx,y,w,h,name,fill=blue,detail='') {
-    const [step,op] = key.split('.');
-    nodes.push({step,op,x:cx-w/2,y,w,h,name,fill,detail});
+    const [step,op,layer] = key.split('.');
+    nodes.push({step,op,layer,x:cx-w/2,y,w,h,name,fill,detail});
   }
   function arrow(d, dashed=false) {
     return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.35"
@@ -132,7 +132,7 @@ function input({block,arrow,down}) {
   block('pos.cls',180,294,296,41,'最前面插入 CLS',paper,'577 × 1024');
   block('pos.pos',180,362,296,41,'加位置向量',blue,'每個位置都有 1024 個數');
   block('pos.ln',180,430,296,33,'Pre-LayerNorm',paper);
-  block('vq',180,490,296,33,'CLIP ViT　·　第 1 層');
+  block('vq.ln.1',180,490,296,33,'CLIP ViT　·　第 1 層');
   const body = arrow('M158 31H201')+down(276,55,75)+arrow('M202 98H159')+
     down(84,122,146)+arrow('M158 169H201')+down(276,192,219)+
     label(38,242,'CLS',14)+arrow('M38 254V280H107V293')+
@@ -233,7 +233,7 @@ function slots(x,y,count,color) {
 }
 
 function ffn({block,arrow,down},layer) {
-  block('la',180,8,312,33,'注意力投影 ＋ 第一條殘差',teal);
+  block('la.res1',180,8,312,33,'注意力投影 ＋ 第一條殘差',teal);
   block('ffn.rms2',180,74,198,34,'RMSNorm',paper);
   block('ffn.gate',93,150,132,47,'Gate 投影',teal,'4096 → 11008');
   block('ffn.up',246,150,132,47,'Up 投影',teal,'4096 → 11008');
@@ -250,7 +250,7 @@ function ffn({block,arrow,down},layer) {
 }
 
 function readout({block,down}) {
-  block('ffn',180,7,296,40,'第 32 層的輸出',teal,'L × 4096');
+  block('ffn.res2.32',180,7,296,40,'第 32 層的輸出',teal,'L × 4096');
   block('norm.norm',180,69,296,46,'最終 RMSNorm',paper,'L × 4096');
   block('head.last',180,137,296,46,'取最後一列',teal,'1 × 4096');
   block('head.logits',180,205,296,46,'LM Head　·　乘上詞表權重',sand,'[1 × 4096] · [4096 × 32000]');

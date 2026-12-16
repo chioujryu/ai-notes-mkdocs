@@ -18,6 +18,10 @@ SIZES = {"desktop": (1440, 960), "tablet": (820, 1090), "mobile": (390, 844)}
 
 def open_from_home(page, base):
     url = urljoin(base, LESSON)
+    page.goto(urljoin(base, "vlm/"), wait_until="domcontentloaded")
+    expect(page.locator('article a[href="generative/llava/"]')).to_be_attached()
+    index = page.request.get(urljoin(base, "search/search_index.json")).json()
+    assert any(d["location"].startswith("vlm/#") and "LLaVA" in d["title"] for d in index["docs"])
     page.goto(base, wait_until="domcontentloaded")
     # Material builds the navigation as nested checkboxes. Expand only the
     # parents of this link, as several other sections share the same titles.
@@ -37,6 +41,9 @@ def check_step(page, step, op=None):
     expect(active).to_have_count(1)
     expect(active).to_have_attribute("data-target", step)
     expect(active).to_have_attribute("href", "#" + step)
+    if page.locator("#reveal").is_visible():
+        expect(page.locator("#compact-step")).to_be_visible()
+        expect(page.locator("#compact-step")).to_have_text(active.get_attribute("aria-label").split("，")[0])
     if op:
         expect(active).to_have_attribute("data-op", op)
         expect(page.locator(f"#{step} .operation option:checked")).to_have_attribute("data-op", op)
@@ -130,7 +137,10 @@ def exercise(page, base, device, screens):
     page.locator("#digits").select_option("8")
     eight = matrices.all_text_contents()
     assert four != eight and re.search(r"\.\d{8}", " ".join(eight)), "precision unchanged"
+    normalized = page.locator("#input .paper .equation").nth(2).locator(".matrix").last
+    expect(page.locator("#pixel-eq")).to_contain_text(normalized.locator("td").first.inner_text())
     switch(page, "B", "green")
+    expect(page.locator("#pixel-eq")).to_contain_text(normalized.locator("td").first.inner_text())
     check_step(page, "input", "normalize")
     assert eight != matrices.all_text_contents(), "lamp values did not change"
     snapshot("pixels")
@@ -149,8 +159,18 @@ def exercise(page, base, device, screens):
     page.locator("#vq .previous").click()
     check_step(page, "vq", "q")
 
+    jump.select_option("pos")
+    show_diagram(page)
+    page.locator('#diagram a[data-target="vq"]').click()
+    check_step(page, "vq", "ln")
+    expect(page.locator("#vq .layer")).to_have_value("1")
+    jump.select_option("norm")
+    show_diagram(page)
+    page.locator('#diagram a[data-target="ffn"]').click()
+    check_step(page, "ffn", "res2")
+    expect(page.locator("#ffn .layer")).to_have_value("32")
     jump.select_option("lq")
-    page.locator("#lq .layer").select_option("32")
+    expect(page.locator("#lq .layer")).to_have_value("32")
     expect(page.locator("#cache .layer")).to_have_value("32")
     show_diagram(page)
     page.locator("#overview").click()

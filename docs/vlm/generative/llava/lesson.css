@@ -107,7 +107,7 @@ nav { width: var(--width); margin: auto; height: var(--bar); gap: 18px; font-siz
 .pager button, .tools button { flex: 0 0 44px; padding: 4px }
 .pager select, .operation { flex: 1; text-overflow: ellipsis }
 #jump { font-weight: 600; padding-left: 8px }
-#reveal { display: none }
+#reveal, #compact-step { display: none }
 #diagram { margin: 16px auto 10px }
 #diagram svg { display: block; width: 100%; max-height: calc(100dvh - 260px); min-height: 300px }
 #diagram a { cursor: pointer; text-decoration: none }
@@ -202,12 +202,17 @@ body:not([data-ready]) #reader :is(button,select) { opacity: .45; pointer-events
 .continue { margin: 0 0 16px; font-size: .91rem; color: var(--action); text-align: left; max-width: 100% }
 
 @media (max-width: 920px) {
-  :root { --width: min(720px, 92vw); --offset: calc(var(--bar) + 78px) }
+  :root { --width: min(720px, 92vw); --offset: calc(var(--bar) + 112px) }
   body { display: block }
   .rail, main { width: var(--width); margin: auto }
   .rail { top: calc(var(--bar) + 1px); border-bottom: 1px solid var(--line) }
   .pager { padding: 8px 0 }
   #reveal { display: block; flex-basis: 56px; font-size: 14px }
+  #compact-step {
+    display:block; margin:0 0 7px; padding:0 6px; height:28px; line-height:24px;
+    border:2px solid var(--orange); background:#ffedd2; font-size:14px; font-weight:600;
+    overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:center;
+  }
   #drawing {
     display: none;
     position: absolute;

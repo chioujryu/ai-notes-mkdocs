@@ -148,7 +148,7 @@ def block(x, b, layer, past):
     b.eq(cut('S',s),'+',m('M',mask,rows,keys),'=',cut('S′',scores))
     del dot,s
     group('la','softmax','逐列 Softmax','−∞ 對應的 exp 是 0。每個分母都用該列全部可見位置計算。')
-    p = probabilities(b,scores,rows,keys,'頭 0')
+    p = probabilities(b,scores,rows,keys,'頭 0','S′')
     assert not p.triu(1+offset).any()
     if not cached:
         b.facts['attention'].append(p[0,-1,keys].tolist())
@@ -205,7 +205,7 @@ def decode(x,b,cache=None,save=False):
     output('logits','用獨立的語言輸出頭打分','第 6 欄正、負方向分別給 red 和 green。顏色詞回填後，第 7 欄會替結束符號打分。其餘欄權重皆為 0。')
     logits = linear(b,z,32000,[(6,RED,.48),(6,GREEN,-.48),(7,EOS,.38)],'logits',[0])
     output('softmax','32,000 個詞一起競爭','其餘 31,997 個詞的 logit 都是 0，各自貢獻 exp(0)=1，不能從分母刪掉。')
-    prob = probabilities(b,logits.double(),[0],[EOS,RED,GREEN])
+    prob = probabilities(b,logits.double(),[0],[EOS,RED,GREEN],name='logits')
     output('argmax','選出最大機率的位置','使用貪婪解碼。將索引交回原分詞表查名稱。')
     token = prob.argmax().item()
     b.eq('argmax',m('P',prob,[0],[EOS,RED,GREEN]),'=',m('詞 ID',token))

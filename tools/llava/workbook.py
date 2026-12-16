@@ -113,18 +113,18 @@ def norm(b, x, rows, cols, rms=False):
     return y
 
 
-def probabilities(b, scores, rows, cols, note=''):
+def probabilities(b, scores, rows, cols, note='', name='S'):
     p = scores.softmax(-1)
     torch.testing.assert_close(p.sum(-1), torch.ones_like(p[...,0]), rtol=2e-6, atol=2e-6)
     if b:
-        # Reconstruct the first displayed head's stable softmax using all keys.
-        s = scores[0] if scores.ndim == 3 else scores
-        peak = s.amax(-1,keepdim=True)
-        shifted = s-peak
+        # Keep the head axis on all intermediates. Only window() omits values.
+        peak = scores.amax(-1,keepdim=True)
+        shifted = scores-peak
         ex = shifted.exp()
         den = ex.sum(-1,keepdim=True)
-        torch.testing.assert_close(ex/den, p[0] if scores.ndim==3 else p, rtol=1e-5,atol=1e-6)
-        b.eq(m('S',s,rows,cols,note),'−',m('列最大值',peak,rows),'=',m('D',shifted,rows,cols))
-        b.eq('exp',m('D',shifted,rows,cols),'=',m('E',ex,rows,cols),'→ Σ',m('列和',den,rows))
-        b.eq(m('E',ex,rows,cols),'÷',m('列和',den,rows),'=',m('P',p,rows,cols,note))
+        torch.testing.assert_close(ex/den, p, rtol=1e-5,atol=1e-6)
+        show = lambda label,x: m(label,x,rows,cols,note)
+        b.eq(show(name,scores),'−',m('列最大值',peak,rows,note=note),'=',show('D',shifted))
+        b.eq('exp',show('D',shifted),'=',show('E',ex),'→ Σ',m('列和',den,rows,note=note))
+        b.eq(show('E',ex),'÷',m('列和',den,rows,note=note),'=',show('P',p))
     return p

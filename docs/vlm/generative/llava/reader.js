@@ -34,6 +34,7 @@ byId('reader').innerHTML = `
       <button id="next" aria-label="下一步" title="下一步 Alt + →">${arrow('right')}</button>
       <button id="reveal" aria-controls="drawing" aria-expanded="false">看圖</button>
     </div>
+    <div id="compact-step"></div>
     <div id="drawing">
       <div id="diagram"></div>
       <div class="legend"><span id="caption"></span><button id="overview">看總圖</button></div>
@@ -45,7 +46,9 @@ byId('reader').innerHTML = `
 function format(value) {
   if (typeof value !== 'number' || Number.isInteger(value)) return String(value);
   const rounded = value.toFixed(digits);
-  return Number(rounded) === 0 ? value.toExponential(digits) : rounded;
+  if (Number(rounded) === 0) return value.toExponential(digits);
+  if (Math.abs(value) < 1 && Math.abs(Number(rounded)) === 1) return value.toFixed(8);
+  return rounded;
 }
 
 const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -55,7 +58,7 @@ function matrix({name, shape, v, at}) {
   ).join('');
   return `<div class="matrix">
     <b>${escape(name)} <span>[${shape.join('×')}]</span></b>
-    <div class="values"><table><tbody>${data}</tbody></table></div>
+    <div class="values"><table aria-label="${escape(name)}"><tbody>${data}</tbody></table></div>
     ${at ? `<small>${escape(at)}</small>` : ''}
   </div>`;
 }
@@ -64,10 +67,21 @@ function equation(line) {
   return line.map(x => typeof x === 'string' ? `<span class="op">${escape(x)}</span>` : matrix(x)).join('');
 }
 
+// Only wide matrices need their own keyboard stop for horizontal scrolling.
+function scrollableMatrices() {
+  for (const box of current.querySelectorAll('.matrix')) {
+    if (box.scrollWidth > box.clientWidth) box.tabIndex = 0;
+    else box.removeAttribute('tabindex');
+  }
+}
+
 function draw() {
   const id = current.id;
   const op = books.get(id)?.group().op || '';
   byId('diagram').innerHTML = figure(id, overview, op, layers[id]);
+  const label = byId('diagram').querySelector('[aria-current="step"]').getAttribute('aria-label');
+  byId('compact-step').textContent = label.split('，')[0];
+  scrollableMatrices();
   byId('caption').textContent = caption(id, overview, op, layers[id]);
   byId('overview').hidden = id === 'story';
   byId('overview').textContent = overview ? '看細節' : '看總圖';
@@ -85,7 +99,7 @@ function activate(section) {
 }
 
 function readingLine() {
-  const bar = byId('reveal').offsetWidth ? document.querySelector('.pager') : document.querySelector('header');
+  const bar = byId('reveal').offsetWidth ? byId('compact-step') : document.querySelector('header');
   return bar.getBoundingClientRect().bottom + 48;
 }
 
@@ -106,7 +120,7 @@ function refresh(change, anchor) {
   }
   const before = anchor.getBoundingClientRect().top;
   change();
-  visuals(runs[variant], variant, digits, layers);
+  visuals(runs[variant], variant, layers, format, matrix);
   scrollBy(0, anchor.getBoundingClientRect().top - before);
   follow();
   draw();
@@ -233,6 +247,7 @@ function navigation() {
     const section = sections.find(s => '#' + s.id === link.getAttribute('href'));
     if (!section) return;
     e.preventDefault();
+    if (link.dataset.layer) changeLayer(section.id, Number(link.dataset.layer), current);
     go(section, true, link.dataset.op);
     if (e.detail === 0) {
       section.tabIndex = -1;
@@ -253,7 +268,7 @@ function navigation() {
   const restore = () => go(sections.find(s => '#' + s.id === location.hash) || sections[0], false);
   history.scrollRestoration = 'manual';
   window.addEventListener('popstate', restore);
-  window.addEventListener('resize', follow);
+  window.addEventListener('resize', () => { follow(); scrollableMatrices(); });
   window.addEventListener('scroll', follow, {passive:true});
   restore();
 }
@@ -268,7 +283,7 @@ async function init() {
   for (const s of sections) {
     if (s.querySelector('.workbook')) books.set(s.id, workbook(s));
   }
-  visuals(runs[variant], variant, digits, layers);
+  visuals(runs[variant], variant, layers, format, matrix);
   byId('status').hidden = true;
   navigation();
   byId('reader').inert = false;

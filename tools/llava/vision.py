@@ -33,6 +33,7 @@ def patches(rgb, b):
     x = torch.tensor(b.facts['rgb'])
     u = x.float()/255
     d = u-torch.tensor(scene.MEAN)
+    b.facts['normalizedRed'] = image[0,0,175,91].item()
     b.group('input','normalize','把兩個像素的三色都算一遍','先把 0～255 換成 0～1，逐色減平均再除以標準差。交換軸後補 batch。')
     b.eq(m('RGB',x),'÷',m('倍率',255),'=',m('U',u))
     b.eq(m('U',u),'−',m('μ',scene.MEAN),'=',m('D',d))
