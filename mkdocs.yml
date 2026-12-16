@@ -203,6 +203,7 @@ nav:
 
       - VLM / Multimodal:
           - Overview: vlm/README.md
+          - Multi-stream TCN: vlm/multimodal/multi-stream-tcn/index.html
           - Connectors:
               - Projector / Adapter (Concepts): vlm/connectors/projector-adapter.md
               - Q-Former (BLIP-2): vlm/connectors/q-former.md

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-stream TCN｜手機怎麼知道你在邊走邊聊？ · AI Notes</title>
+<meta name="description" content="同樣的腳步，換一段聲音，模型會改變判斷嗎？拿 20 秒的四路訊號，逐層算過時序卷積、特徵融合和 51 個標籤的分數。">
+<link rel="canonical" href="https://chioujryu.github.io/ai-notes-mkdocs/vlm/multimodal/multi-stream-tcn/">
+<link rel="icon" href="../../../assets/images/favicon.png">
+<link rel="stylesheet" href="./lesson.css">
+<link rel="stylesheet" href="./inspector.css">
+<link rel="stylesheet" href="./plots.css">
+<script type="module" src="./reader.js"></script>
+</head>
+<body>
+<a class="skip" href="#story">跳到筆記</a>
+<header>
+<nav aria-label="網站及顯示設定">
+<a class="brand" href="../../../" aria-label="AI Notes 首頁"><svg width="25" height="25" viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg>AI Notes</a>
+<a class="crumb" href="../../">VLM / Multimodal</a>
+<div class="switch" role="group" aria-label="切換計算案例">
+<button data-variant="A" aria-pressed="true" aria-label="A 安靜走路">A 安靜</button>
+<button data-variant="B" aria-pressed="false" aria-label="B 邊走邊聊">B 聊天</button>
+</div>
+<label><span>小數位數</span><select id="digits" aria-label="小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+</nav>
+<div id="progress"></div>
+</header>
+<aside class="rail" aria-label="運算步驟和模型架構">
+<div class="pager">
+<button id="back" aria-label="上一步" title="上一步 Alt + ←"></button>
+<select id="jump" aria-label="跳到運算步驟"></select>
+<button id="next" aria-label="下一步" title="下一步 Alt + →"></button>
+<button id="reveal" aria-controls="drawing" aria-expanded="false">看圖</button>
+</div>
+<div id="compact-step"></div>
+<div id="drawing">
+<div id="diagram"></div>
+<div class="legend"><span id="caption"></span><button id="overview">看總圖</button></div>
+<p>橘框標出目前的計算。點選圖中的方塊可以跳步。</p>
+</div>
+</aside>
+<main>
+<noscript>請開啟 JavaScript，才能查看完整算式、架構圖和兩次推論的結果。</noscript>
+<section id="story" data-name="兩段散步">
+<h1>Multi-stream TCN<span>手機怎麼知道你在邊走邊聊？</span></h1>
+<p class="lead">早上八點，你把手機放進口袋，沿著河堤往前走。走到橋下，朋友從後面追上來。你們一邊走，一邊聊早餐要吃什麼。手機一直待在口袋裡，連你的人都看不到，它能分得出這兩段路嗎？</p>
+<figure class="opening">
+<img src="riverside.png" width="1881" height="836" alt="同一位穿橘色襯衫的行人沿河堤散步。左邊他一個人走，右邊他和朋友談天。">
+<figcaption><span>A　安靜走路</span><span>B　邊走邊聊</span></figcaption>
+</figure>
+<p>假如你只能看口袋上下晃動的曲線，這題很難。兩段路的步伐差不多。只聽到人聲也不夠，你可能坐在早餐店裡，剛好有人在旁邊聊天。</p>
+<h2>讓四路訊號各自讀完，再一起判斷</h2>
+<p>加速度計量到震動，陀螺儀量到手機怎麼轉，麥克風留下聲音的特徵。手機還能告訴我們當時是否在通話。這些資料有的每秒記 40 次，有的整段只記一份。硬把第 100 列排在一起，時間就對不上了。</p>
+<p><a href="https://arxiv.org/pdf/1808.08766#page=4">Saeed 等人在圖 3 提出四路架構</a>。一路叫一個 <strong>stream</strong>。前三路各用自己的時間卷積網路（Temporal Convolutional Network，TCN），沿時間找出一小段一小段的規律。第四路直接讀手機狀態。等它們各交出 64 個數字，再送進共用的網路。</p>
+<p>我們做個小實驗。把同一段 20 秒的腳步複製一份，只替換聲音特徵。先猜猜，第一個不同的數字會在哪裡出現？最後，走路和說話能不能同時得到高分？</p>
+<div class="guide">
+<h2>跟著一個數字往下走</h2>
+<p>用上方的 <b>A 安靜</b> 和 <b>B 聊天</b> 來回切換。你可以照順序算，也可以先跳到<a href="#audio1">聲音的第一層</a>，再到<a href="#scores">最後的分數表</a>核對猜想。</p>
+<p>每個矩陣旁都標出完整 <b>shape</b>。時序資料用 [批次, 時間, 通道]，從 0 開始編號。橫著是一列，直著是一欄。「·」表示矩陣相乘。看到 ⋯ 或 ⋮ 時，展開「查看完整矩陣」就能核對任何一格。</p>
+<p>兩段都用合成資料與同一組固定的稀疏教學權重。PyTorch 在 CPU 上用 64 位元浮點數跑完整尺寸的前向傳播，最後才四捨五入。這些分數用來解釋計算，無法代表原論文的實測表現。</p>
+</div>
+<a class="start" href="#input">從 20 秒的資料開始算</a>
+</section>
+
+<section id="input" data-name="四路輸入">
+<h2>1. 同樣是 20 秒，怎麼有 800 列也有 420 列？</h2>
+<p>先看你的腳步。加速度計和陀螺儀每秒各記 40 次，20 × 40 = 800。每次記下三個軸的讀值。今天只算一段，所以最前面的批次大小是 1。</p>
+<p>聲音這一路從梅爾頻率倒譜係數（MFCC）開始。你可以把每列想成用 13 個數字描述一小段聲音的頻譜外形。模型拿到 420 列。手機狀態則是一排 34 個開關。</p>
+<div class="shape">加速度、角速度各 [1 × 800 × 3]<br>聲音 [1 × 420 × 13]　手機狀態 [1 × 34]</div>
+<div class="workbook"></div>
+<p>用上面的選單依序看四路。選「聲音 MFCC」再切到 B，第 0 列就有變化。這是我們刻意控制的實驗，四段有談話聲的區間分別是第 0～64、100～168、206～277、326～397 幀。</p>
+<details><summary>真的感測器少錄幾格怎麼辦？</summary>
+<p>依<a href="https://arxiv.org/pdf/1808.08766#page=5">論文的資料整理方式</a>，較短的加速度與角速度序列補 0。MFCC 少於 20 幀的樣本捨棄，其餘不足長度的聲音特徵沿時間重複。這次的合成輸入已經是模型所需的長度。</p>
+</details>
+</section>
+
+<section id="acc1" data-name="加速度 · 第一層">
+<h2>2. 手機晃了一下，怎麼知道前後差了多少？</h2>
+<p>某一刻的加速度很大，可能只是手機歪了，重力落在不同的軸上。先把連續 64 格放在一起。每秒 40 格，這一窗就有 1.6 秒，足夠放進好幾步。</p>
+<p>第一個視窗從第 0 格到第 63 格。步幅設為 2，下一窗從第 2 格開始。我們選用 <b>VALID</b>，卷積時兩端不補 0，只算放得下整個視窗的位置。⌊ ⌋ 表示無條件捨去小數。</p>
+<div class="shape">時間長度 = ⌊(800 − 64) ÷ 2⌋ + 1 = 369<br>[1 × 800 × 3] → [1 × 369 × 3] → [1 × 369 × 32]</div>
+<p><b>Depthwise</b> 先讓每一軸單獨看時間。教學核把開頭的值扣掉，再用第 5 和第 63 格的加權和來比。三個係數的和是 0，所以整窗都一樣大的固定值會被抵消。</p>
+<p><b>Pointwise</b> 接手，把同一時刻三軸的反應混在一起。32 欄權重代表 32 種混合法。接著加上偏置，再交給 ReLU。這一層的五個動作可以在下方逐一切換。</p>
+<div class="workbook"></div>
+<p class="trace" data-trace="acc1"></p>
+<p>把時間和通道拆開還省了多少權重？一般卷積需要 64 × 3 × 32 = 6,144 個。這裡只要 64 × 3 + 3 × 32 = 288 個。兩邊都另加 32 個偏置。</p>
+</section>
+
+<section id="acc2" data-name="加速度 · 第二層">
+<h2>3. 怎麼把幾步連起來看？</h2>
+<p>第一層有反應，可能只是突然踩到坑洞。第二層一次讀 32 個相鄰反應。第一層每次跨兩格，所以第二層第 0 窗涵蓋原始第 0～125 格，總共 64 + 31 × 2 = 126 格。模型有機會看到更長一段變化。</p>
+<div class="shape">⌊(369 − 32) ÷ 2⌋ + 1 = 169<br>[1 × 369 × 32] → [1 × 169 × 32] → [1 × 169 × 64]</div>
+<p>這次逐通道核把第 0、2、31 格分別乘 0.5、0.25、0.25。三個權重加起來是 1。分散在幾個位置的回應會一起留下來，單獨冒出來的尖峰會被壓低。</p>
+<div class="workbook"></div>
+<p>這 169 列還有時間順序，先把它們留著。等另外兩路也算完，我們再一起找每一欄最強的回應。</p>
+</section>
+
+<section id="gyro1" data-name="陀螺儀 · 第一層">
+<h2>4. 手機上下動，還是跟著腿在轉？</h2>
+<p>把手機平放在手上往上推，再讓手腕轉半圈。前者會改變加速度，後者會讓陀螺儀記下旋轉。走路時，口袋裡的手機常常兩種變化都有。第二路就專門來看轉動。</p>
+<div class="shape">⌊(800 − 64) ÷ 2⌋ + 1 = 369<br>[1 × 800 × 3] → [1 × 369 × 3] → [1 × 369 × 32]</div>
+<p>回到原始角速度，照剛才的順序重新排窗。這一路有自己的參數。為了看清楚輸入造成的差異，這個例子給兩路慣性感測器相同的核值。</p>
+<div class="workbook"></div>
+<p class="trace" data-trace="gyro1"></p>
+</section>
+
+<section id="gyro2" data-name="陀螺儀 · 第二層">
+<h2>5. 左右擺動的線索能保留多久？</h2>
+<p>剛才的一次轉動也可能來自你伸手拿手機。讓第二層在 32 個位置上再看一次，把不同時間、不同通道的反應串起來。第 0 窗讀第一層的第 0～31 列，最後一窗讀第 336～367 列。第 368 列放不滿下一窗，就停在這裡。</p>
+<div class="shape">⌊(369 − 32) ÷ 2⌋ + 1 = 169<br>[1 × 369 × 32] → [1 × 169 × 32] → [1 × 169 × 64]</div>
+<div class="workbook"></div>
+<p>現在兩路輸出的形狀一樣，內容卻不同。注意切換 A、B 時，這兩路都不應該改變，因為我們只換了聲音。</p>
+</section>
+
+<section id="audio1" data-name="聲音 · 第一層">
+<h2>6. 朋友一開口，第一個差異在哪裡？</h2>
+<p>把頁首切成 B。你會看到聲音輸入的第一個係數改了。這些數字只描述聲音的特徵，沒有「早餐」兩個字，也沒有說話者的身分。</p>
+<p>聊天時，有人說話，也有人停下來聽。這一路用 8 幀的小視窗讀局部變化。先讓 13 個係數各自沿時間加權，再把它們投影為 32 欄。</p>
+<div class="shape">⌊(420 − 8) ÷ 2⌋ + 1 = 207<br>[1 × 420 × 13] → [1 × 207 × 13] → [1 × 207 × 32]</div>
+<div class="workbook"></div>
+<p class="trace" data-trace="audio1"></p>
+<p>試試把算式停在「加上偏置」，再按 A、B。第 0 欄的乘積加上同一個 2.4，兩段聲音會離 0 多遠？這會決定下一步 ReLU 能留下多少。</p>
+</section>
+
+<section id="audio2" data-name="聲音 · 第二層">
+<h2>7. 一句話中間有停頓，線索會不會斷掉？</h2>
+<p>第二層一次看第一層的 6 個位置。換回原來的聲音序列，一個輸出跨了 8 + 5 × 2 = 18 幀。把附近幾次反應一起讀，短暫的停頓就不必抹去前面的線索。</p>
+<div class="shape">⌊(207 − 6) ÷ 2⌋ + 1 = 101<br>[1 × 207 × 32] → [1 × 101 × 32] → [1 × 101 × 64]</div>
+<div class="workbook"></div>
+<p>現在聲音有 101 列，動作卻有 169 列。同樣標著第 10 列，三路看到的原始時間範圍並不一樣。下一步要先讓它們都能回答同一個問題。</p>
+</section>
+
+<section id="pool" data-name="三路最大池化">
+<h2>8. 這 20 秒裡，它有沒有出現過？</h2>
+<p>朋友可能只說了兩句話。如果我們把整段聲音平均，長時間的安靜會稀釋那兩句。全域最大池化（Global Max Pooling，GMP）改問每一欄「你最強的一次反應有多大？」</p>
+<div class="shape">加速度、角速度各 [1 × 169 × 64] → [1 × 64]<br>聲音 [1 × 101 × 64] → [1 × 64]</div>
+<div class="workbook"></div>
+<p>切到「聲音的最大值」，來回比較 A、B。就算最大值出現在不同的列，我們仍然得到相同寬度的向量。代價是只靠這 64 個數字，已經看不出朋友先講話還是你先邁步，也不知道他說了幾次。</p>
+<p>圖 3 還畫了 Dropout。推論時它直接傳回輸入，三路的數值和 shape 都保持不變。</p>
+</section>
+
+<section id="phone" data-name="手機狀態">
+<h2>9. 沒打電話，也可能在跟人聊天</h2>
+<p>你和朋友並肩走，手機當然可以沒有通話紀錄。這個狀態是一條背景線索，單靠它沒辦法判斷現場有沒有人說話。</p>
+<p>這一路只有一排 34 個狀態，沒有先後順序，所以直接用全連接層。第 2、15、24 格分別代表應用程式在背景、沒有通話、使用行動網路。看看這三格的 1 怎麼一起影響第一個輸出。</p>
+<div class="shape">[1 × 34] · [34 × 64] = [1 × 64]<br>加上 b [64]，ReLU 後仍是 [1 × 64]</div>
+<div class="workbook"></div>
+<p>第 0 欄得到 1.1。再加上 −0.1，經過 ReLU，留下 1。等一下它會出現在拼接結果的第 192 欄。</p>
+</section>
+
+<section id="merge" data-name="拼接四路">
+<h2>10. 四張成績單，先排成一長列</h2>
+<p>如果直接把四路相加，等一下就分不出高分是從聲音還是從腳步來的。Concatenation 只是把四排數字接在一起，現在每一格還能追溯到來源。</p>
+<div class="strips" aria-label="四段特徵的欄位位置">
+<span>加速度<b>0–63</b></span><span>角速度<b>64–127</b></span><span>聲音<b>128–191</b></span><span>手機<b>192–255</b></span>
+</div>
+<div class="shape">4 份 [1 × 64] → [1 × 256]</div>
+<div class="workbook"></div>
+<p>留意第 128 欄。它在 A、B 之間改變了。現在送進共用網路，推論時 Dropout 一樣讓全部 256 個數字通過。</p>
+</section>
+
+<section id="fc1" data-name="共用層 FC1">
+<h2>11. 哪些線索值得放在一起看？</h2>
+<p>把 256 項特徵交給 2,048 欄權重，每一欄都可以選不同的組合。為了能一路追查，我們特別安排了前兩欄。第 0 欄組合聲音和手機狀態，第 1 欄組合震動和轉動。</p>
+<div class="shape">[1 × 256] · [256 × 2048] = [1 × 2048]<br>加上 b [2048] → ReLU → [1 × 2048]</div>
+<div class="workbook"></div>
+<p class="trace" data-trace="fc1"></p>
+<p>這一步才開始跨路相乘與相加。切回 A 試試，第 1 欄不動，因為聲音那 64 欄到它的權重全是 0。</p>
+</section>
+
+<section id="fc2" data-name="共用層 FC2">
+<h2>12. 聲音和腳步可以一起影響判斷嗎？</h2>
+<p>可以。第二個共用層拿到剛才 2,048 個結果，重新組成 1,024 項特徵。請盯著權重矩陣的第 0 欄，裡面有 1.1 和 0.2，表示聲音和步行這兩條路都能影響它。第 1 欄仍只聽步行那一路。</p>
+<div class="shape">[1 × 2048] · [2048 × 1024] = [1 × 1024]<br>加上 b [1024] → ReLU → [1 × 1024]</div>
+<div class="workbook"></div>
+<p class="trace" data-trace="fc2"></p>
+<p>想知道省略號裡有什麼？選「線性投影」，展開完整矩陣，找到 W 就能查到第 2047 列、第 1023 欄。這張矩陣有 2,097,152 個位置。</p>
+</section>
+
+<section id="head" data-name="51 個 Sigmoid">
+<h2>13. 邊走邊聊，為什麼可以有兩個高分？</h2>
+<p>現在要回答 51 個可以各自成立的問題。「有在說話嗎？」是第 44 欄，「有在走路嗎？」是第 46 欄。先用最後一層權重投影，再加偏置。這次保留負數，讓它可以表達偏向「沒有」的證據。</p>
+<div class="shape">[1 × 1024] · [1024 × 51] = [1 × 51]<br>加上 b [51] → Z [1 × 51] → Sigmoid → p [1 × 51]</div>
+<div class="workbook"></div>
+<p>加完偏置的數字叫 logit。把每個 logit 代入 σ(z) = 1 ÷ (1 + e<sup>−z</sup>)。選<a href="#head" data-op="sigmoid">第三組算式 Sigmoid</a>，就可以對照說話和走路兩欄，從取負號、算指數一路看到取倒數。</p>
+<p>如果用 Softmax，所有標籤要一起分配總和為 1 的分數。現在用 Sigmoid，每格各算各的。走路得高分，說話仍然可以得高分。</p>
+</section>
+
+<section id="scores" data-name="比較 51 個結果">
+<h2>14. 回到河堤，手機到底看出了什麼？</h2>
+<p>我們暫時用 0.5 當示範門檻。先看兩個主角，再往下核對其他 49 個標籤。A 和 B 的欄位順序完全相同，選中的案例會加上底色和粗體。</p>
+<div id="comparison"></div>
+<div id="all-scores"></div>
+<p>回到開頭的問題。兩次的腳步一樣，步行分數也一樣。加入談話線索後，這組權重才把「說話」推過門檻。你可以從<a href="#audio1">第一段聲音卷積</a>追到<a href="#merge">第 128 欄</a>，再看它怎麼走到<a href="#head">第 44 個索引</a>。</p>
+<p>如果旁邊剛好有一群人聊天呢？手機也可能收到相似的聲音特徵。光靠這次示範，還不能確定開口的是誰。模型能用到哪些線索，和線索能證明什麼，是兩個不同的問題。</p>
+</section>
+<footer>
+<h2>這堂課的數字從哪裡來？</h2>
+<p><a href="https://arxiv.org/pdf/1808.08766#page=4">Saeed 等人的論文圖 3</a>提供四路架構、卷積核尺寸和共用層寬度。我們選用全域最大池化後拼接的版本。<a href="https://arxiv.org/pdf/1808.08766#page=6">圖 5</a>的 51 個英文標籤按圖中順序編號，作為教學用的輸出對照表。</p>
+<p>手機資料參照 <a href="https://extrasensory.ucsd.edu/~datasets/extrasensory/">Vaizman、Ellis 與 Lanckriet 的 ExtraSensory 資料集</a>。依<a href="https://extrasensory.ucsd.edu/intro2extrasensory/intro2extrasensory.html">官方教學 In [38]</a>抽出第 183～208、217～224 欄，共 34 項離散特徵。音訊以論文指定的 420 × 13 作為模型輸入。</p>
+<p>原文沒有列出完整的手機欄位與卷積邊界設定。這裡重建 34 維狀態，採 VALID、步幅 2，每個輸入通道用一個時間核（depth multiplier = 1），在 Pointwise 後加偏置。權重由教學程式指定，沒有使用作者的訓練權重。</p>
+<p><a href="https://github.com/chioujryu/ai-notes-mkdocs/tree/v2/tools/multistream_tcn">查看資料產生、權重與重算程式</a>　<a href="../../">回到 VLM / Multimodal</a></p>
+</footer>
+</main>
+</body>
+</html>

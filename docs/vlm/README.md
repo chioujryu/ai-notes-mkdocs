@@ -1,5 +1,11 @@
 # VLM / Multimodal
 
+## Multi-stream TCN ｜ 手機怎麼知道你在邊走邊聊？
+
+[用 20 秒的四路訊號，算出走路和說話的分數](multimodal/multi-stream-tcn/index.html)
+
+把相同的腳步配上兩種聲音，逐步驗算多路時序卷積網路的 Depthwise、Pointwise、全域最大池化與特徵融合。點選架構圖可以查看每一步的矩陣和全部 51 個標籤。
+
 ## LLaVA ｜ 從一張照片，算到 AI 開口回答
 
 [左右兩盞燈對調，LLaVA 怎麼知道左邊亮什麼顏色？](generative/llava/index.html)

@@ -1,0 +1,112 @@
+.plot { container-type: inline-size; min-width: 0 }
+.plot figure {
+  margin: 1.25rem 0;
+  color: var(--ink, #142e46);
+  font-size: .89rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.plot .plot-title { font-weight: 700; margin-bottom: .6rem; text-wrap: pretty }
+.plot figcaption { margin-top: .6rem; color: var(--muted, #465f73); line-height: 1.7 }
+.plot svg { width: 100%; display: block }
+.plot figure > svg { height: clamp(112px, 22cqw, 148px); background: #f2f7fa }
+.plot .grid { stroke: #b3c9d8; fill: none }
+.plot polyline { fill: none; stroke-linejoin: round; stroke: #09685f; stroke-width: 1.8 }
+.plot .signal-1 { stroke: #b74b16; stroke-dasharray: 5 3; stroke-width: 2.2 }
+.plot .peak { stroke: #b74b16; stroke-width: 2; fill: #b74b16; vector-effect: non-scaling-stroke }
+.plot .plot-axis, .plot .plot-lane > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  color: var(--muted, #465f73);
+  font-size: .82rem;
+}
+.plot .plot-lane + .plot-lane { margin-top: 10px }
+.plot .plot-axis:has(span:nth-child(5)) {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr 2fr minmax(0, 1fr);
+}
+.plot .plot-axis span:not(:first-child):not(:last-child) { text-align: center }
+.plot .plot-axis span:last-child { justify-self: end; white-space: nowrap }
+.plot .plot-lane b { color: var(--ink,#142e46) }
+.plot .plot-lane svg { height: clamp(55px, 11cqw, 76px); background: #f2f7fa }
+.plot .plot-lane polyline { stroke-width: 1.4 }
+.plot .plot-lane:nth-of-type(3) polyline { stroke: #174e8c }
+.plot .plot-lane:nth-of-type(4) polyline { stroke: #a44917 }
+.plot .plot-key { margin: 0 0 8px; display: flex; gap: 1em; flex-wrap: wrap }
+.plot .plot-key span::before {
+  display: inline-block;
+  content: "";
+  border-top: 3px solid #09685f;
+  margin-right: .35em;
+  vertical-align: middle;
+  width: 1.6em;
+}
+.plot .plot-key span + span::before { border-top: 3px dashed #b74b16 }
+
+.plot .plot-heat {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 8px;
+  font-size: .82rem;
+}
+.plot .plot-heat > div:first-child { display: flex; flex-direction: column; justify-content: space-between }
+.plot .plot-heat svg { height: clamp(148px, 28cqw, 200px); shape-rendering: crispEdges }
+.plot .plot-heat .plot-axis { grid-column: 2 }
+.plot .plot-scale {
+  display: flex;
+  max-width: 440px;
+  margin: 10px auto 0;
+  font-size: .8rem;
+  text-align: center;
+}
+.plot .plot-scale span { flex: 1; white-space: nowrap }
+.plot .plot-scale i { display: block; height: 9px }
+
+.plot .plot-feature {
+  display: grid;
+  gap: .4em;
+  grid-template-columns: 4.7em 3.6em minmax(0, 1fr) 8em;
+  align-items: center;
+  border-top: 1px solid #d4e2eb;
+  padding: .48em 0;
+}
+.plot .plot-feature > div:first-of-type { color: var(--muted, #465f73) }
+.plot .plot-feature > span { text-align: right }
+.plot .plot-bits { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px }
+.plot [data-bit] { background: #e6eff4; text-align: center; padding: 2px 0 }
+.plot [data-bit="1"] { background: #09685f; color: white; font-weight: bold }
+@container (max-width: 480px) {
+  .plot .plot-feature { gap: .26em; grid-template-columns: 4.6em 3em minmax(0,1fr) }
+  .plot .plot-feature .plot-bits { grid-column: 1 / -1; grid-row: 2 }
+}
+
+.plot .plot-window {
+  display: grid;
+  grid-template-columns: 2.1em minmax(0,1fr) 3.3em;
+  text-align: right;
+  gap: .4em;
+  align-items: center;
+  margin: 8px 0;
+}
+.plot .plot-window b { text-align: left }
+.plot .plot-window svg { height: 32px; fill: #09685f }
+.plot .plot-taps svg { height: 20px; margin-bottom: .7em }
+.plot .plot-taps > div {
+  border-bottom: 1px solid #d4e2eb;
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr;
+  align-items: baseline;
+  gap: .25em;
+  padding: .3em 0;
+  text-align: right;
+}
+.plot .plot-taps :is(b,span):first-child { text-align: left }
+.plot .plot-mix svg { height: 38px; fill: none; stroke: #09685f; stroke-width: 1.6 }
+.plot .plot-mix .tip { fill: #09685f; stroke: none }
+.plot .plot-value { background: #e1f4ee; color: #08574e; font-weight: 700; text-align: center; padding: .45em }
+@container (max-width: 400px) {
+  .plot .plot-taps, .plot .plot-lane > div { font-size: 13px }
+  .plot .plot-scale { font-size: 12px }
+}

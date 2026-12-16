@@ -1,0 +1,81 @@
+.inspector {
+  min-width: 0;
+  margin: 14px 0;
+  border-block: 1px solid var(--line);
+  color: var(--ink);
+  font-size: .9rem;
+}
+.inspector[open] { padding-bottom: 16px }
+.inspector summary {
+  min-height: 44px;
+  padding: 9px 0;
+  color: var(--action);
+  font-weight: 650;
+  cursor: pointer;
+}
+.inspector summary:hover { text-decoration: underline; text-underline-offset: 4px }
+.inspector .inspect-controls, .inspector .inspect-axes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 8px 0;
+}
+.inspector label, .inspector .inspect-axis {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  white-space: nowrap;
+}
+.inspector [hidden] { display: none }
+.inspector input, .inspector select, .inspector button {
+  font-size: inherit;
+  padding: 5px 9px;
+  min-height: 44px;
+}
+.inspector input {
+  width: 5em;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: white;
+  font-variant-numeric: tabular-nums;
+}
+.inspector .inspect-range {
+  color: var(--muted);
+  margin: 10px 0 6px;
+  font-size: .86rem;
+}
+.inspector .inspect-grid {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--line);
+}
+.inspector table {
+  width: 100%;
+  margin: 0;
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: .85rem;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.inspector td, .inspector th { padding: 7px 10px; text-align: right }
+.inspector td { font-family: Consolas, monospace }
+.inspector th {
+  color: var(--teal);
+  background: var(--paper);
+  font-weight: 600;
+}
+.inspector th:first-child {
+  position: sticky;
+  left: 0;
+  border-right: 1px solid var(--line);
+}
+.inspector tr + tr > *, .inspector thead th { border-top: 1px solid var(--line) }
+.inspector tbody tr:hover td { background: var(--paper) }
+@media (max-width: 480px) {
+  .inspector .inspect-axis { gap: 5px }
+  .inspector input, .inspector select { font-size: 16px }
+  .inspector button { padding-inline: 6px }
+}
