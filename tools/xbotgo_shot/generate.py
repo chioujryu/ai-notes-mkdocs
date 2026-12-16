@@ -12,14 +12,24 @@ STREAMS = dict(ball=48, scene=768, action=512, motion=51, audio=48)
 DTYPE = torch.float64
 
 
-def inputs():
-    """Start at aligned descriptors, without video, backbone weights or labels."""
+def cues(seconds):
+    """Evaluate the same continuous scene at each stream's native sample rate."""
+    kick = np.exp(-.5 * ((seconds - 12) / .28)**2)
+    reaction = np.exp(-.5 * ((seconds - 13) / .26)**2)
+    background = .12 * np.sin(2.4 * seconds) + .09 * np.cos(1.7 * seconds)
+    return background, kick, reaction
+
+
+def inputs(variant):
+    """Align one synthetic clip, without video, backbone weights or labels."""
+    if variant not in ("A", "B"):
+        raise ValueError("Choose A (shot) or B (back pass)")
     index = np.arange(96)
-    seconds = index / 4
-    raw = torch.zeros((2, 96, sum(STREAMS.values())), dtype=DTYPE)
-    ball, scene, action, motion, audio = (part.numpy() for part in raw.split(
-        list(STREAMS.values()), dim=2
-    ))
+    ball = np.zeros((96, STREAMS["ball"]))
+    scene = np.zeros((96, STREAMS["scene"]))
+    action = np.zeros((48, STREAMS["action"]))
+    motion = np.zeros((192, STREAMS["motion"]))
+    audio = np.zeros((192, STREAMS["audio"]))
 
     # Same normalized image coordinates in both clips, including the first
     # sample where the ball has left the foot (index 48).
@@ -30,46 +40,53 @@ def inputs():
                                  .504, .481, .467, .465, .48, .61, .49])
     vx = 4 * np.diff(x, prepend=x[0])
     vy = 4 * np.diff(y, prepend=y[0])
-    ball[:, :, 1], ball[:, :, 2] = x, y
-    ball[:, :, 8], ball[:, :, 9] = vx, vy
-    ball[:, :, 10] = np.hypot(vx, vy)
-    ball[:, :, 17], ball[:, :, 18] = .86, .44
-    ball[:, :, 24] = ((.86 - x)*vx + (.44 - y)*vy) / np.hypot(.86 - x, .44 - y)
+    ball[:, 1], ball[:, 2] = x, y
+    ball[:, 8], ball[:, 9] = vx, vy
+    ball[:, 10] = np.hypot(vx, vy)
+    ball[:, 17], ball[:, 18] = .86, .44
+    ball[:, 24] = ((.86 - x)*vx + (.44 - y)*vy) / np.hypot(.86 - x, .44 - y)
     counts = [0, 12, 26, 36, 44, 48, 52, 59, 70, 85, 95]
-    ball[0, :, 31] = np.rint(np.interp(index, counts, [4, 3, 5, 4, 5, 7, 7, 4, 3, 5, 4]))
-    ball[1, :, 31] = np.rint(np.interp(index, counts, [4, 3, 5, 4, 3, 2, 2, 4, 3, 5, 4]))
+    crowd = [4, 3, 5, 4, 5, 7, 7, 4, 3, 5, 4] if variant == "A" else [4, 3, 5, 4, 3, 2, 2, 4, 3, 5, 4]
+    ball[:, 31] = np.rint(np.interp(index, counts, crowd))
 
     # Two illustrative channels per stream. The timing is shared, but the
     # crowded scene, forceful motion and second reaction differ by clip.
-    def pulse(center, width):
-        return np.exp(-.5 * ((seconds - center) / width)**2)
-
-    kick, reaction = pulse(12, .28), pulse(13, .26)
-    background = .12 * np.sin(2.4 * seconds) + .09 * np.cos(1.7 * seconds)
-    scene[:, :, 0] = .30 + .07 * ball[:, :, 31] + .35 * background
-    scene[:, :, 1] = .88 - .06 * ball[:, :, 31] + .03 * np.sin(seconds)
-    action[:, :, 0] = .25 + background
-    action[:, :, 1] = .36 + background
-    action[0, :, 0] += .95 * kick + .83 * reaction
-    action[1, :, 1] += .90 * kick + .3 * reaction
-    action[:, 1::2] = action[:, 0::2]  # 2 Hz R3D descriptors on the 4 Hz time grid
+    background, _, _ = cues(index / 4)
+    scene[:, 0] = .30 + .07 * ball[:, 31] + .35 * background
+    scene[:, 1] = .88 - .06 * ball[:, 31] + .03 * np.sin(index / 4)
+    background, kick, reaction = cues(np.arange(48) / 2)
+    action[:, 0] = .25 + background
+    action[:, 1] = .36 + background
+    if variant == "A":
+        action[:, 0] += .95 * kick + .83 * reaction
+    else:
+        action[:, 1] += .90 * kick + .3 * reaction
     # Compensated brightness differences, row 2 in the 4 x 6 motion grid.
-    motion[:, :, 18] = .017 + .04 * background + .033 * kick
-    motion[:, :, 19] = .014 + .038 * background + .026 * kick
-    motion[0, :, 18] += .028 * reaction
-    motion[1, :, 19] += .012 * reaction
+    seconds = np.arange(192) / 8
+    background, kick, reaction = cues(seconds)
+    motion[:, 18] = .017 + .04 * background + .033 * kick
+    motion[:, 19] = .014 + .038 * background + .026 * kick
+    if variant == "A":
+        motion[:, 18] += .028 * reaction
+    else:
+        motion[:, 19] += .012 * reaction
     # Mean, maximum and population std of four synthetic log1p subframes
     # per band: two at mean - .125 and two at mean + .125.
-    audio[:, :, 0] = 1.4 + 2 * background + .65 * kick
-    audio[:, :, 1] = 1.1 + .15 * np.cos(3 * seconds) + .52 * kick
-    audio[0, :, 0] += .80 * reaction
-    audio[0, :, 1] += .59 * reaction
-    audio[:, :, 16:18] = audio[:, :, :2] + .125
-    audio[:, :, 32:34] = .125
-    mean = raw.mean(dim=1, keepdim=True)
-    std = raw.std(dim=1, correction=0, keepdim=True)
+    audio[:, 0] = 1.4 + 2 * background + .65 * kick
+    audio[:, 1] = 1.1 + .15 * np.cos(3 * seconds) + .52 * kick
+    if variant == "A":
+        audio[:, 0] += .80 * reaction
+        audio[:, 1] += .59 * reaction
+    audio[:, 16:18] = audio[:, :2] + .125
+    audio[:, 32:34] = .125
+    aligned = np.concatenate([ball, scene, action[index // 2], motion[index * 2], audio[index * 2]], axis=1)
+    raw = torch.from_numpy(aligned)[None]
+    mean = raw.mean(dim=1)
+    std = raw.std(dim=1, correction=0)
     z = (raw - mean) / std.clamp_min(1e-4)
-    return dict(raw=raw, mean=mean, std=std, x=z.clamp(-6, 6))
+    return dict(raw=raw, mean=mean, std=std, x=z.clamp(-6, 6),
+                action2=torch.from_numpy(action)[None], motion8=torch.from_numpy(motion)[None],
+                audio8=torch.from_numpy(audio)[None])
 
 
 def weights(height, width, columns, values):
@@ -137,8 +154,8 @@ def head(x):
 
 
 @torch.inference_mode()
-def forward():
-    layers = {"input": inputs()}
+def forward(variant):
+    layers = {"input": inputs(variant)}
     streams = layers["input"]["x"].transpose(1, 2).split(list(STREAMS.values()), dim=1)
     layers["ball"] = stem(streams[0], [10, 24, 31], [[.38, .22, 0], [0, 0, .70]])
     layers["scene"] = stem(streams[1], [0, 1], [[.55, -.25], [-.25, .55]])
@@ -160,15 +177,9 @@ def forward():
     return layers
 
 
-def pack(name, tensor):
+def pack(a, b):
     """Save shared parameters once. Each example retains its own batch axis."""
-    array = tensor.numpy()
-    if array.ndim == 3:
-        a, b = array[0:1], array[1:2]
-        if name in ("mean", "std"):
-            a, b = a[0], b[0]
-    else:
-        a = b = array
+    a, b = a.numpy(), b.numpy()
     saved = {"shape": list(a.shape)}
     sparse = np.count_nonzero(a) < a.size / 4
     for key, sample in (("nz" if sparse else "v", a), ("nb" if sparse else "b", b)):
@@ -186,7 +197,8 @@ if __name__ == "__main__":
     torch.set_num_threads(1)
     data = Path(__file__).resolve().parents[2] / "docs/Xbotgo/shot/data"
     data.mkdir(parents=True, exist_ok=True)
-    for section, tensors in forward().items():
-        payload = {name: pack(name, tensor) for name, tensor in tensors.items()}
+    a, b = forward("A"), forward("B")
+    for section, tensors in a.items():
+        payload = {name: pack(tensor, b[section][name]) for name, tensor in tensors.items()}
         text = json.dumps(payload, allow_nan=False, separators=(",", ":"))
         (data / f"{section}.json").write_text(text + "\n", encoding="utf-8", newline="\n")

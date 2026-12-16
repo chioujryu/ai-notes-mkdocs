@@ -57,3 +57,53 @@ test('the lesson reads the two forwards without changing the signed offsets',()=
   assert.equal(a.length,96);
   assert.equal(a[48].length,5);
 });
+
+test('the four-column Sigmoid is valid in every inspector cell, including the formerly hidden column',()=>{
+  for(const variant of ['A','B']) {
+    const data=get('scores',variant);
+    const {lines}=lesson('scores','sigmoid',data);
+    const [z,p]=lines[0].filter(m=>m.tensor).map(m=>m.tensor);
+    assert.deepEqual(z.shape,[1,96,4]);
+    assert.deepEqual(p.shape,z.shape);
+    const all=lines.at(-1).at(-1).tensor;
+    for(let t=0;t<96;t++) {
+      for(const [j,k] of [0,2,3,4].entries()) {
+        assert.ok(Math.abs(p.at(t,j)-1/(1+Math.exp(-z.at(t,j))))<1e-12);
+        assert.equal(p.at(t,j),all.at(t,k));
+      }
+      assert.equal(all.at(t,1),data.head.z.at(t,1));
+    }
+  }
+});
+
+test('raw 2 and 8 Hz descriptors are inspectable before and after resampling',()=>{
+  for(const variant of ['A','B']) {
+    const {lines}=lesson('input','align',get('input',variant));
+    for(const [i,width,hz] of [[0,512,2],[1,51,8],[2,48,8]]){
+      const [src,dst]=lines[i].filter(m=>m.tensor).map(m=>m.tensor);
+      assert.deepEqual(src.shape,[1,24*hz,width]);
+      assert.deepEqual(dst.shape,[1,96,width]);
+      for(let t=0;t<96;t++) for(let j=0;j<width;j++)
+        assert.equal(src.at(Math.floor(t*hz/4),j),dst.at(t,j));
+    }
+  }
+});
+
+test('only the shot column enters peak picking and offsets can be disabled without losing the prediction',()=>{
+  for(const variant of ['A','B']){
+    const data=get('scores',variant);
+    const shot=lesson('scores','peaks',data).lines[0][0].tensor;
+    assert.deepEqual(shot.shape,[96,1]);
+    for(const correct of [true,false]){
+      const {lines}=lesson('scores','time',data,correct);
+      const predicted=lines[1][0].tensor, result=lines.at(-1).at(-1).tensor;
+      for(let t=0;t<96;t++){
+        const delta=data.head.z.at(t,1);
+        assert.equal(shot.at(t,0),data.head.scores.at(t,0));
+        assert.equal(predicted.at(t,0),delta);
+        const time=t/4+(correct?Math.max(-.75,Math.min(.75,delta)):0);
+        assert.equal(result.at(t,0),Math.max(0,Math.min(23.75,time)));
+      }
+    }
+  }
+});

@@ -1,14 +1,8 @@
+import {branches as streams, dilations as dilation} from './model.js';
+
 // All coordinates are in the same 360 × 620 paper frame, including detail views.
 const ink = '#142e46', edge = '#46647a', active = '#b74b16';
 const white = '#fff', blue = '#e5f0fc', mint = '#ddf3ed';
-const streams = [
-  ['ball', '球', 48, 'YOLO26s + YOLO11s'],
-  ['scene', '場景', 768, 'ConvNeXt-Tiny'],
-  ['action', '動作', 512, 'R3D-18'],
-  ['motion', '運動', 51, 'Motion'],
-  ['audio', '聲音', 48, 'Audio']
-];
-const dilation = [1, 2, 4, 8, 16, 1];
 let serial = 0;
 
 function drawing(step, operation, overview) {
@@ -78,7 +72,7 @@ function overall({box, group, text, arrow, candidate, down, svg}) {
   box('input.align', 128, 60, 227, 52, '對齊與標準化', '1 × 96 × 1427', blue);
   down(180, 112, 126);
   box('split.transpose', 5, 126, 350, 36, '轉置後拆成五路　1 × 1427 × 96');
-  streams.forEach(([id, name, c], i) => {
+  streams.forEach(({id, title:name, width:c}, i) => {
     const x = 6 + i*71;
     down(x+32, 162, 180);
     box(id+'.conv', x, 180, 64, 60, name, c+' → 32', blue);
@@ -150,31 +144,29 @@ function branches({box, group, text, arrow, down, svg}) {
   group(28, 198, 304, 323);
   text(96, 219, '通道編號', 14);
   text(264, 219, '投影', 14);
-  let start = 0;
-  streams.forEach(([id, name, c], i) => {
+  streams.forEach(({id, title:name, width:c, start}, i) => {
     const y = 238+i*57;
     arrow(`M42 173V185H12V${y+23}H39`);
     box('split.'+id, 41, y, 110, 46, name, start+'–'+(start+c-1));
     arrow(`M151 ${y+23}H207`);
     box(id+'.conv', 209, y, 110, 46, c+' → 32', '1 × 32 × 96', blue);
     arrow(`M319 ${y+23}H348V540H319V559`);
-    start += c;
   });
   box('merge.cat', 19, 561, 322, 48, '沿通道拼接', '1 × 160 × 96', mint);
   return svg('拆分與投影', '通道從 0 開始編號。五路各取連續一段，各自投影成 32 個通道。');
 }
 
-function projection(fig, [id, name, c, source]) {
+function projection(fig, {id, title:name, width:c, source}) {
   if (id === 'ball') {
     fig.group(22, 125, 138, 26);
     fig.text(91, 138, 'RF-DETR 複查候選', 13);
     fig.candidate('M91 125V113');
   }
   return stack(fig, name+'特徵的投影', [
-    ['split.'+id, source, '1 × '+c+' × 96'],
+    ['split.'+id, source+'　1 × '+c+' × 96', 'Dropout1d 在推論時原樣通過'],
     [id+'.conv', 'Conv1d　卷積核寬 1', c+' → 32　｜　1 × 32 × 96', blue],
     [id+'.bn', 'BatchNorm1d', '使用已保存的平均值與變異數', mint],
-    [id+'.silu', 'SiLU　x ⊙ σ(x)', 'Dropout1d 在推論時原樣通過', mint],
+    [id+'.silu', 'SiLU　x ⊙ σ(x)', '輸出 1 × 32 × 96', mint],
     ['merge.cat', '與其他四路拼接', '1 × 160 × 96']
   ]);
 }
@@ -183,7 +175,7 @@ function fusion({box, text, down, group, svg}) {
   text(180, 18, '五路合併，再混合通道', 17);
   box('split.transpose', 5, 47, 350, 55, '依通道拆成五路', '1 × 1427 × 96');
   group(3, 134, 354, 107);
-  streams.forEach(([id, name], i) => {
+  streams.forEach(({id, title:name}, i) => {
     const x = 6+i*71;
     down(x+32, 102, 146);
     box(id+'.silu', x, 146, 64, 82, name, '32 維', blue);
@@ -240,7 +232,7 @@ export function diagram(id, op, overview = false) {
   if (overview) return overall(fig);
   if (id === 'input') return input(fig);
   if (id === 'split') return branches(fig);
-  const stream = streams.find(s => s[0] === id);
+  const stream = streams.find(s => s.id === id);
   if (stream) return projection(fig, stream);
   if (id === 'merge' || id === 'fusion') return fusion(fig);
   if (/^r[1-6]$/.test(id)) return residual(fig, id);

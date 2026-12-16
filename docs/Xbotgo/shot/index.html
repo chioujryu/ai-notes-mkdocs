@@ -111,7 +111,7 @@
 </section>
 <section id="input" data-name="01　對齊與標準化">
 <h2><span>01　對齊與標準化</span>先讓第 48 格都代表同一秒</h2>
-<p>動作特徵每秒兩筆，音訊每秒八筆。如果直接拿各自的第 48 筆來拼，時間已經錯開。先把它們都放到每秒四格的時間軸。這個例子中，第 48 格拿第 24 筆動作、第 96 筆音訊。第 49 格沿用同一筆動作，音訊換到第 98 筆。</p>
+<p>動作特徵每秒兩筆，鏡頭與音訊特徵每秒八筆。如果直接拿各自的第 48 筆來拼，時間已經錯開。先把它們都放到每秒四格的時間軸。這個例子中，第 48 格拿第 24 筆動作、第 96 筆鏡頭與音訊。第 49 格沿用同一筆動作，另兩路換到第 98 筆。</p>
 <p>門前有幾個人，和球在畫面中佔了多少比例，原本的刻度差很多。每一欄都用自己的平均與標準差換算，才能看出這一刻比這場球平常高多少。注意看球路相同的兩段裡，第 31 欄如何變化。</p>
 <p>拿門前人數試算。A 平均約 4.33 人，這一刻有 7 人，換算後是 (7 − 4.3333) ÷ 1.0375 ≈ <b>+2.57</b>。B 平均約 3.72 人，這一刻只有 2 人，(2 − 3.7188) ÷ 0.8379 ≈ <b>−2.05</b>。一邊比平常擠，一邊比平常空。</p>
 <div class="workbook"></div>
@@ -209,7 +209,7 @@
 <p>試著拉高門檻，或把兩次候選的最小間隔調短。看看哪一個高點消失，又是哪個選項會移動重播時間。</p>
 <div id="experiment">
 <div class="filters">
-<label>射門門檻 <output for="threshold">0.50</output><input id="threshold" type="range" min="0" max="1" value="0.5" step="0.01"></label>
+<div class="cutoff"><label for="threshold">射門門檻</label><output for="threshold">0.50</output><input id="threshold" type="range" min="0" max="1" value="0.5" step="0.01"></div>
 <label>最小間隔<select id="gap"><option value=".5">0.5 秒</option><option selected value="2">2 秒</option><option value="3">3 秒</option></select></label>
 <label><input type="checkbox" id="correct" checked> 修正時間</label>
 </div>

@@ -1,6 +1,7 @@
 """Independent checks of the Shot lesson's saved examples."""
 
 import json
+import math
 from pathlib import Path
 import unittest
 
@@ -28,9 +29,13 @@ def unpack(encoded, variant):
 
 
 class ShotTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.traces = [generate.forward(v) for v in ("A", "B")]
+        cls.raw = np.concatenate([trace["input"]["raw"].numpy() for trace in cls.traces])
+
     def test_sampling_and_physical_ranges_at_the_feature_boundary(self):
-        raw = generate.inputs()["raw"].numpy()
-        ball, scene, action, motion, audio = np.split(raw, [48, 816, 1328, 1379], axis=2)
+        ball, scene, action, motion, audio = np.split(self.raw, [48, 816, 1328, 1379], axis=2)
         np.testing.assert_array_equal(action[:, 0::2], action[:, 1::2])
         self.assertGreater(action[:, :, :2].min(), 0)
         self.assertGreater(motion[:, :, 18:20].min(), 0)
@@ -44,6 +49,31 @@ class ShotTests(unittest.TestCase):
         to_goal = ball[:, :, 17:19] - pos
         closing = (delta * to_goal).sum(axis=2) / np.linalg.norm(to_goal, axis=2)
         np.testing.assert_allclose(ball[:, :, 24], closing)
+
+    def test_descriptors_use_their_native_timestamps_including_odd_eighths(self):
+        for variant, trace in zip(("A", "B"), self.traces, strict=True):
+            action, motion, audio = (trace["input"][key].numpy()[0]
+                                     for key in ("action2", "motion8", "audio8"))
+            for i in range(192):
+                t = i / 8
+                base = .12 * math.sin(2.4 * t) + .09 * math.cos(1.7 * t)
+                kick = math.exp(-((t - 12)**2) / (2 * .28**2))
+                echo = math.exp(-((t - 13)**2) / (2 * .26**2))
+                shot = variant == "A"
+                if i % 4 == 0:
+                    np.testing.assert_allclose(action[i // 4, :2], [
+                        .25 + base + shot * (.95 * kick + .83 * echo),
+                        .36 + base + (not shot) * (.90 * kick + .30 * echo),
+                    ], rtol=1e-12)
+                np.testing.assert_allclose(motion[i, 18:20], [
+                    .017 + .04 * base + .033 * kick + shot * .028 * echo,
+                    .014 + .038 * base + .026 * kick + (not shot) * .012 * echo,
+                ], rtol=1e-12)
+                means = np.array([1.4 + 2 * base + .65 * kick + shot * .8 * echo,
+                                  1.1 + .15 * math.cos(3 * t) + .52 * kick + shot * .59 * echo])
+                frames = means + np.array([[-.125], [-.125], [.125], [.125]])
+                expected = [frames.mean(0), frames.max(0), frames.std(0)]
+                np.testing.assert_allclose(audio[i].reshape(3, 16)[:, :2], expected, rtol=1e-12)
 
     def test_every_published_operation_matches_numpy(self):
         for variant in range(2):
@@ -79,7 +109,13 @@ class ShotTests(unittest.TestCase):
             return x / (1 + np.exp(-x))
 
         raw = read("input", "raw", (1, 96, 1427))
-        values = standardize(raw)
+        action = read("input", "action2", (1, 48, 512))
+        motion = read("input", "motion8", (1, 192, 51))
+        audio = read("input", "audio8", (1, 192, 48))
+        aligned = np.concatenate([raw[:, :, :816], np.repeat(action, 2, axis=1),
+                                  motion[:, ::2], audio[:, ::2]], axis=2)
+        np.testing.assert_array_equal(raw, aligned)
+        values = standardize(aligned)
         for name, matrix in values.items():
             check("input", name, matrix if name == "x" else matrix[0])
         branches = []
@@ -113,26 +149,25 @@ class ShotTests(unittest.TestCase):
         self.assertEqual(list(data), [], "Unchecked tensors")
 
     def test_published_tensors_match_both_cpu_passes(self):
-        traces = generate.forward()
-        self.assertEqual({p.stem for p in DATA.glob("*.json")}, set(traces))
-        for section, expected in traces.items():
+        self.assertEqual({p.stem for p in DATA.glob("*.json")}, set(self.traces[0]))
+        for section in self.traces[0]:
             saved = json.loads((DATA / f"{section}.json").read_text("utf-8"))
-            self.assertEqual(set(expected), set(saved))
-            for name, tensor in expected.items():
-                for variant in range(2):
+            for variant, layers in enumerate(self.traces):
+                self.assertEqual(set(layers[section]), set(saved))
+                for name, tensor in layers[section].items():
                     with self.subTest(section=section, name=name, variant=variant):
                         trace = tensor.numpy()
                         if trace.ndim == 3:
-                            trace = trace[variant:variant+1]
-                        if name in ("mean", "std"):
-                            trace = trace[0]
+                            self.assertEqual(trace.shape[0], 1)
+                        elif section != "input":
+                            np.testing.assert_array_equal(trace, self.traces[0][section][name].numpy())
                         published = unpack(saved[name], variant)
                         self.assertEqual(published.shape, trace.shape)
                         self.assertTrue(np.isfinite(published).all())
                         np.testing.assert_allclose(published, trace, rtol=1e-12, atol=1e-12)
 
     def test_same_weights_allow_two_nearby_shot_peaks_and_a_back_pass(self):
-        a, b = generate.forward()["head"]["scores"].numpy()
+        a, b = (trace["head"]["scores"].numpy()[0] for trace in self.traces)
         self.assertEqual(a[:, 0].argmax(), 48)
         self.assertTrue(.86 < a[48, 0] < .94)
         self.assertTrue(.5 < a[52, 0] < a[48, 0])
@@ -143,15 +178,12 @@ class ShotTests(unittest.TestCase):
         self.assertLess(a[48, 2], .5)
 
     def test_two_clips_have_the_same_ball_path_and_different_context(self):
-        sample = generate.inputs()
-        raw = sample["raw"].numpy()
+        raw = self.raw
         self.assertEqual(raw.shape, (2, 96, 1427))
         np.testing.assert_array_equal(raw[0, :, :31], raw[1, :, :31])
         np.testing.assert_allclose(raw[:, 48, 1:3], [[.63, .57]] * 2)
         self.assertEqual(raw[0, :, 10].argmax(), 48)
         self.assertGreater(raw[0, 48, 31], raw[1, 48, 31])
-        for name, expected in standardize(raw).items():
-            np.testing.assert_allclose(sample[name].numpy(), expected, atol=1e-11)
 
 
 def standardize(raw):

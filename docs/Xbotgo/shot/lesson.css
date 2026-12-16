@@ -106,7 +106,7 @@ body[data-case=B] .case{color:var(--action)}
 .inspector>.inspect-controls label{max-width:100%}
 .inspector .operand{white-space:normal}
 .filters{gap:15px 24px;flex-wrap:wrap;margin:24px 0;font-size:.9rem}
-.filters label{gap:8px;min-height:44px;flex-wrap:wrap}
+.filters label,.cutoff{display:flex;align-items:center;gap:8px;min-height:44px;flex-wrap:wrap}
 .filters input[type=range]{height:34px;margin:0;width:128px;cursor:pointer}
 .filters input[type=checkbox]{width:20px;height:20px}
 .filters output{font-weight:700;color:var(--teal)}
@@ -151,7 +151,7 @@ body[data-case=B] .case{color:var(--action)}
   th,td{padding:8px 10px}
   section{padding-bottom:36px}
   .filters{gap:6px 14px}
-  .filters label:first-child{width:100%}
+  .filters .cutoff{width:100%}
   .filters input[type=range]{flex:1}
   #verdict :is(th,td){padding-inline:5px;font-size:14px}
   .equation{align-items:flex-start;flex-direction:column}

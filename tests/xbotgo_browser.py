@@ -179,7 +179,7 @@ def check_scores(page, snapshot):
     expect(rows.nth(1).locator("td").nth(3)).to_have_text("13")
     page.locator("#correct").check()
     expect(rows.first.locator("td").nth(3)).to_have_text("12.0530")
-    slider = page.locator("#threshold")
+    slider = page.get_by_role("slider", name="射門門檻")
     slider.fill("0.75")
     expect(page.locator('output[for="threshold"]')).to_have_text("0.75")
     expect(count).to_have_text("A 保留 1 次射門")

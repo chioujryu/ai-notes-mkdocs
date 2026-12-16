@@ -1,17 +1,12 @@
+import {branches, dilations} from './model.js';
+
 // A matrix view always exposes its full shape. The two visible axes are the
 // last two axes. The singleton batch is retained and can be inspected as well.
-const streams = {
-  ball:   ['球場位置', 0, 48, [10,24,31]],
-  scene:  ['場景', 48, 768, [0,1]],
-  action: ['連續動作', 816, 512, [0,1]],
-  motion: ['鏡頭與動作', 1328, 51, [18,19]],
-  audio:  ['聲音', 1379, 48, [0,1]]
-};
+const streams = Object.fromEntries(branches.map(s=>[s.id,s]));
 const names=Object.keys(streams);
 const first=[0,1], times=[47,48,49], five=[0,1,2,3,4];
 const fusionRows=names.flatMap((_,i)=>[32*i,32*i+1]);
 const windowRows=[0,1,128,129,256,257];
-const dilation=[1,2,4,8,16,1];
 const prev = id=>id==='r1'?'fusion':'r'+(+id.slice(1)-1);
 
 export function dependencies(id) {
@@ -45,7 +40,7 @@ export function operations(id) {
   ];
   return ({
     input:[['align','同一時間拼成一列'],['center','求平均，移到零附近'],['scale','除以標準差'],['clip','限制極端值']],
-    split:[['transpose','交換時間與通道'],...names.map(k=>[k,'取出'+streams[k][0]])],
+    split:[['transpose','交換時間與通道'],...names.map(k=>[k,'取出'+streams[k].label])],
     merge:[['cat','沿通道軸串接']], fusion:[['conv','混合 160 個通道']],
     head:[['bn','輸出層 BN'],['silu','輸出層 SiLU'],['conv','投影成五個值'],['bias','各自加上偏置'],['transpose','把時間換回列']],
     scores:[['sigmoid','換成事件分數'],['peaks','挑局部高點'],['time','計算重播時間']]
@@ -62,7 +57,7 @@ function transpose(x) {
   return view([1,x.shape.at(-1),x.shape.at(-2)],(i,j)=>x.at(j,i));
 }
 function part(x,stream) {
-  const [,start,n]=streams[stream];
+  const {start,width:n}=streams[stream];
   return view([1,n,96],(i,j)=>x.at(j,start+i));
 }
 function join(raw) {
@@ -79,7 +74,19 @@ const step=(note,...lines)=>({note,lines});
 const product=(note,w,x,z,keys,rows=first)=>step(note,
   [M('W',w,rows,keys),'⋅',M('X',x,keys),'＝',M('Y',z,rows)]);
 
-function input(op,{raw,mean,std,x}) {
+function align({raw,action2,motion8,audio8}) {
+  const aligned=({label,start,width,keys})=>M(label,view([1,96,width],(i,j)=>raw.at(i,start+j)),times,keys);
+  const all=branches.flatMap(s=>[aligned(s),'∥']).slice(0,-1);
+  const selected=branches.flatMap(s=>s.keys.map(j=>s.start+j));
+  return step('原始動作矩陣每兩個格點才換一筆，除以 2 後取整數。鏡頭和聲音每兩筆取一筆，索引乘 2。球場與場景已是 4 Hz。時間對上後，才能把同一刻的五份紀錄橫著接在一起。',
+    [M('動作 2 Hz',action2,[23,24,25],first),'⌊i ÷ 2⌋ →',aligned(streams.action)],
+    [M('鏡頭 8 Hz',motion8,[94,95,96,97,98],streams.motion.keys),'2i →',aligned(streams.motion)],
+    [M('聲音 8 Hz',audio8,[94,95,96,97,98],first),'2i →',aligned(streams.audio)],
+    [...all,'＝',M('X',raw,times,selected)]);
+}
+function input(op,data) {
+  if(op==='align') return align(data);
+  const {raw,mean,std,x}=data;
   const cols=[10,24,31];
   const a=M('X',raw,times,cols);
   const mu=M('μ',mean,[0],cols);
@@ -87,11 +94,6 @@ function input(op,{raw,mean,std,x}) {
   const c=M('X − μ',centered,times,cols);
   const denom=map(std,v=>Math.max(.0001,v));
   const norm=M('Z',map(centered,(v,i,j)=>v/denom.at(0,j)),times,cols);
-  if(op==='align') return step('按 0 起算的通道編號切片。第 48 列就是第 12 秒。先讀速度、朝球門方向的速度分量和門前人數，再看五路串接後的同一列。',
-    names.flatMap(k=>{
-      const [label,offset,n,ids]=streams[k];
-      return [M(label,view([1,96,n],(i,j)=>raw.at(i,offset+j)),times,ids),'∥'];
-    }).slice(0,-1).concat(['＝',M('X',raw,times,[10,24,31,48,49,816,817,1346,1347,1379,1380])]));
   if(op==='center') return step('每欄把 96 格相加除以 96 得到 μ，減法時把同一列平均值套到每一格。切換 A、B 比較第 31 欄，兩段影片的平均也會不同。',
     ['Σ 時間軸',a,'÷ 96 ＝',mu],[a,'−',mu,'＝',c]);
   if(op==='scale') return step('把每格與平均的差平方，沿時間取平均後開根號。固定不動的欄位，像第 17 欄球門位置，標準差會是 0，所以分母至少取 0.0001。',
@@ -105,7 +107,7 @@ function split(op,x) {
   const t=transpose(x);
   if(op==='transpose') return step('第 48 列第 31 欄，現在在第 31 列第 48 欄。批次只有一段，最前面的 1 留著。',
     [M('X',x,times,[10,24,31]),'轉置 →',M('Xᵀ',t,[10,24,31])]);
-  const [label,start,n,keys]=streams[op];
+  const {label,start,width:n,keys}=streams[op];
   return step('取出通道 '+start+' 到 '+(start+n-1)+'，一共 '+n+' 列。右邊改從 0 編號，時間欄不動。',
     [M('Xᵀ',t,keys.map(i=>i+start)),'切片 →',M(label,part(x,op),keys)]);
 }
@@ -130,7 +132,7 @@ function silu(x,out,drop=false) {
     [M('X',x),'⊙',gate,'＝',M('SiLU',out)]);
 }
 function residual(id,op,data) {
-  const x=data[prev(id)].out, r=data[id], d=dilation[+id.slice(1)-1];
+  const x=data[prev(id)].out, r=data[id], d=dilations[+id.slice(1)-1];
   switch(op){
     case 'bn1': return bn(x,r,op);
     case 'act1': return silu(r.bn1,r.act1);
@@ -162,21 +164,29 @@ export function scores({head}) {
 function classify(op,h,correct) {
   if(op==='sigmoid') {
     const logits=[0,2,3,4];
-    return step('四個分類欄逐格算 1 ÷ (1 ＋ exp(−z))。時間偏移保留秒數。回傳、撲救、角球在此一起換算讓你比較，實際挑峰只用射門分數。',
-      ['1 ÷ (1 ＋ exp(−',M('四欄原值',h.z,times,logits),')) ＝',M('四欄分數',h.scores,times,logits)],
-      [M('五欄合併',h.scores,times,five)]);
+    const columns=[0,1,2,3];
+    const cls=tensor=>view([1,96,4],(r,c)=>tensor.at(r,logits[c]));
+    const offset=view([1,96,1],i=>h.z.at(i,1));
+    return step('抽出原本的第 0、2、3、4 欄，依序是射門、回傳、撲救、角球。四欄各自套用 Sigmoid 後，才把時間偏移放回第 1 欄。輔助事件讓你比較，實際挑峰只用射門分數。',
+      ['1 ÷ (1 ＋ exp(−',M('四欄原值',cls(h.z),times,columns),')) ＝',M('四欄分數',cls(h.scores),times,columns)],
+      ['插回',M('時間偏移',offset,times,[0]),'→',M('五欄合併',h.scores,times,five)]);
   }
   if(op==='peaks') {
+    const shot=view([96,1],i=>h.scores.at(i,0));
     const neighborhood=view([96,3],(i,j)=>i+j-1<0||i+j-1>95?-1:h.scores.at(i+j-1,0));
     return step('先跟左右相鄰的分數比高低，頭尾缺的一邊當成 −1。連續同高取中點。先保留較高峰，把距離小於最小間隔的次峰劃掉，再檢查是否達到門檻。上圖的表格會跟著設定重算。',
-      [M('射門分數',h.scores,[47,48,49,51,52,53],[0]),'左右各取一格 →',
+      [M('射門分數',shot,[47,48,49,51,52,53],[0]),'左右各取一格 →',
         M('左、中、右',neighborhood,[48,49,52],[0,1,2])]);
   }
-  const at=view([96,1],i=>i/4);
-  const offset=view([96,1],i=>correct?Math.max(-.75,Math.min(.75,h.scores.at(i,1))):0);
+  const indices=view([96,1],i=>i);
+  const at=map(indices,i=>i/4);
+  const prediction=view([96,1],i=>h.z.at(i,1));
+  const offset=map(prediction,v=>correct?Math.max(-.75,Math.min(.75,v)):0);
   const sum=map(at,(v,i)=>v+offset.at(i,0));
   const rows=[48,52];
   return step('先用格號除以 4 換成秒。'+(correct?'把預測偏移限制在 ±0.75 秒內，再加回格點時間。':'已關閉修正，這次加上 0 秒。')+'最後限制在第 0 到 23.75 秒。下表列出試算時間，只有上方通過篩選的點會送去剪片。',
+    [M('格號',indices,rows,[0]),'÷ 4 ＝',M('原始秒數',at,rows,[0])],
+    [M('預測偏移',prediction,rows,[0]),correct?'限制在 [−0.75, 0.75] →':'不採用 →',M('採用偏移',offset,rows,[0])],
     [M('原始秒數',at,rows,[0]),'＋',M('採用偏移',offset,rows,[0]),'＝',M('修正後',sum,rows,[0])],
     ['限制到影片範圍 →',M('秒',map(sum,v=>Math.min(23.75,Math.max(0,v))),rows,[0])]);
 }
@@ -188,11 +198,11 @@ export function lesson(id,op,data,correct=true) {
     if(op==='bn') return bn(s.conv,s,'bn');
     if(op==='silu') return silu(s.bn,s.out);
     return product('推論時 Dropout 原樣通過。將卷積核最後一軸的 1 收起來，直接左乘輸入矩陣。每個時間點都用這組權重。示範省略的輸入通道權重全為 0，沒有偏置。',
-      s.w,part(data.input.x,id),s.conv,streams[id][3]);
+      s.w,part(data.input.x,id),s.conv,streams[id].keys);
   }
   if(id==='merge') return step('每路各占 32 列。每隔 32 列就能看到下一路的頭兩個值，第 128 列開始就是聲音。',
-    names.flatMap(k=>[M(streams[k][0],data[k].out),'∥']).slice(0,-1).concat(['＝',M('串接',join(data),fusionRows)]));
-  if(id==='fusion') return product('五路各自前兩個通道都有貢獻。按列號對照下方兩個矩陣，十個不為零的權重位置全部列出。這一層沒有偏置。',data.fusion.w,join(data),data.fusion.out,fusionRows);
+    names.flatMap(k=>[M(streams[k].label,data[k].out),'∥']).slice(0,-1).concat(['＝',M('串接',join(data),fusionRows)]));
+  if(id==='fusion') return product('五路各自前兩個通道都有貢獻。對照 W 的欄號和 X 的列號，前兩列各有十個非零權重，全部列出。這一層沒有偏置。',data.fusion.w,join(data),data.fusion.out,fusionRows);
   if(id==='head') return output(op,data);
   if(id==='scores') return classify(op,data.head,correct);
   return residual(id,op,data);

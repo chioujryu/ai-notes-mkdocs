@@ -1,3 +1,5 @@
+import {dilations} from './model.js';
+
 const orange = '#fa5529';
 const blue = '#112d55';
 const gold = '#ffcf3d';
@@ -113,7 +115,6 @@ export function pitch(variant, frame = 1) {
     ${ball(bx, by)}${legend}`);
 }
 
-const dilations = [1, 2, 4, 8, 16, 1];
 const centre = 48;
 const tick = i => 35 + 6 * i;
 
