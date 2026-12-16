@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="把三幀高速殺球送進 TrackNetv6，逐步驗算 VGG、小波、跨尺度預測、多步校正與球心。">
+<title>TrackNetv6｜模型如何在高速殺球中找到羽球？ · AI Notes</title>
+<link rel="icon" href="../../assets/images/favicon.png">
+<link rel="stylesheet" href="assets/tracknetv6/lesson.css">
+<script type="module" src="assets/tracknetv6/lesson.js"></script>
+</head>
+<body>
+<a class="skip" href="#story">跳到筆記</a>
+<header><nav aria-label="網站與顯示設定">
+<a class="brand" href="../../"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg>AI Notes</a>
+<span class="crumb">Vision　/　TrackNetv6</span>
+<label>小數 <select id="digits" aria-label="小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+<a href="#coords" class="endlink">看球心 ↘</a>
+</nav><div id="progress"></div></header>
+<div class="layout">
+<aside aria-label="模型架構與步驟">
+<div class="pager">
+<button id="back" aria-label="上一步" title="上一步 Alt + ←">←</button>
+<select id="jump" aria-label="跳到運算步驟"></select>
+<button id="next" aria-label="下一步" title="下一步 Alt + →">→</button>
+<button id="reveal" aria-controls="drawing" aria-expanded="false">看圖</button>
+</div>
+<div id="drawing">
+<div id="diagram"></div>
+<div class="legend"><span id="caption"></span><button id="overview">看總圖</button></div>
+<p class="help">橘框是現在的位置。點圖上的方塊，直接跳到那一步。</p>
+</div>
+</aside>
+<main>
+<noscript>請開啟 JavaScript，載入原尺寸推論的數值、局部放大圖和球心。</noscript>
+<p id="status" role="status">正在載入本次推論的數值…</p>
+<section id="story" data-name="白線上的羽球">
+<h1>TrackNetv6<span>高速殺球時，羽球在哪裡？</span></h1>
+<p class="lead">對手突然殺球。你按下暫停，羽球只剩幾個像素，還剛好擦過白色場線。只看中間這張照片，你能分辨哪個白點才是球嗎？</p>
+<figure class="hero">
+<div id="court"></div>
+<div class="film" role="group" aria-label="切換輸入畫面">
+<button data-frame="0">第 1 幀</button><button data-frame="1" aria-pressed="true">第 2 幀</button><button data-frame="2">第 3 幀</button>
+</div>
+<figcaption>依序切換三幀。白線一直留在原地，羽球往右下飛。放大窗取自實際輸入，標線只畫在網頁上。</figcaption>
+</figure>
+<p>換成比賽轉播，球還會拖出一條淡淡的尾巴，偶爾被球拍擋住。只挑最亮的像素，很容易選到白線。把照片縮小雖然算得快，球卻可能跟著消失。</p>
+<p>TrackNetv6 把幾張照片一起看，讓模型有機會學到哪些亮點正在移動。接著把大範圍的球場資訊和細小的邊緣一起保留下來，最後逐步修正位置。今天我們跟著<b>第二幀</b>的球走，算完再把三幀連起來。</p>
+<div class="reader">
+<h2>今天的數字從哪裡來？</h2>
+<p>為了讓你能重算，三幀都是用同一座合成球場畫出的。全程採用作者公開的 <a href="https://github.com/Gi-gigi/TrackNetV6/blob/9a6e4b0443abe11edb52cf3a0297f49dafc17f11/TrackNet-main/models/TrackNetV6_Beta.py">Beta 推論架構</a>與原始尺寸，在 CPU 用 PyTorch 算完一次。作者說示範版可能與論文有出入。這個版本沒找到對應的預訓練檔，所以用<b>固定教學權重</b>。這一球算出的結果只能解釋這組權重。</p>
+<p><b>先看 shape，再看數字。</b> 影像一律用 [批次, 通道, 高, 寬]，索引從 0 開始。橫列對應 y，直欄對應 x。矩陣旁註明取了哪幾列、哪幾欄。大張量只印一段，計算仍用全部元素。小數在顯示時才四捨五入。</p>
+<p><b>·</b> 是矩陣相乘，<b>⊙</b> 是對應位置相乘。每組算式都可以切到下一個運算。按 Alt 加左右方向鍵換章節。</p>
+</div>
+<a class="start" href="#input">從第一個像素開始 ↓</a>
+</section>
+<section id="input" data-name="三幀變成九通道">
+<h2>1. 三張彩色照片，怎麼排成九層？</h2>
+<p>相機每次交出一張 1280×720 的照片。單獨看一張，模型沒辦法直接比較這個白點剛才在不在。先照時間順序，把三張排在一起。</p>
+<p>跟著 <a href="https://github.com/Gi-gigi/TrackNetV6/blob/9a6e4b0443abe11edb52cf3a0297f49dafc17f11/TrackNet-main/demo.py">作者的影片示範</a>，OpenCV 用雙線性插值縮到寬 512、高 288。每一格保留藍、綠、紅（BGR）順序。下面固定看 (244, 165)，三次都取同一格。</p>
+<div id="resize-example"></div>
+<div id="pixels"></div>
+<p class="shape">每幀 [720 × 1280 × 3] → [288 × 512 × 3] → [3 × 288 × 512]<br>沿通道拼接 [9 × 288 × 512] → 加上批次 [1 × 9 × 288 × 512]</p>
+<div class="workbook"></div>
+<p>除以 255 後，數字落在 0 到 1。第 0～2 通道是第一幀，3～5 是第二幀，6～8 是第三幀。下一個卷積核伸到第九個通道時，三個時刻就能一起比較了。</p>
+</section>
+<section id="e1" data-name="E1 · 辨認移動亮點">
+<h2>2. 先找出剛剛變亮的地方</h2>
+<p>白線很亮，卻不會動。讓第一個 3×3 卷積核在每個位置都算一次亮度差。為了能手算，我把每幀的亮度定成 L = (B + 2G + R) ÷ 4，只給核的中心權重，周圍八格設成 0。</p>
+<div id="motion"></div>
+<p>這個差值來自我們指定的第一層權重。對應三幀的前三個輸出通道輪流當主角，其餘起始輸出設為 0。白線三次一樣亮，扣掉另外兩次的平均就變成 0。</p>
+<h3>把滑動的窗口排成矩陣</h3>
+<p>四周補一圈 0。每次拿 9 個通道、每個通道 3×3 格，攤成 81 個數。每個位置放一列，全部共有 288 × 512 = 147456 列。把 64 個卷積核各放一欄，就能直接相乘。</p>
+<div id="window"></div>
+<p class="shape">P [147456 × 81] · W [81 × 64] = C [147456 × 64]<br>排回 E1 的大小 [1 × 64 × 288 × 512]</p>
+<p>每次卷積都挑第 1 個輸出通道（從 0 數起）帶你驗算。W 會把這一欄所有非零權重列出來，P 也取同樣的索引。省略的項目乘起來都是 0，所以你可以直接拿畫面上的數字驗算。</p>
+<p>先用 BatchNorm（BN）扣掉保存的平均、除以標準差，再縮放和平移。這組權重把 μ 和 β 設成 0，γ 設成 1，變異數設成 1 − 0.00001。加回 ε 後分母為 1，方便看清每個差值。ReLU 再把負數變成 0。</p>
+<div class="workbook"></div>
+<p>切到卷積 1.2，看看平滑核如何把中心及附近的亮點加權平均。這能減少孤立雜點的影響，代價是很細的邊界會變軟。</p>
+</section>
+<section id="e2" data-name="E2 · 保留局部最大值">
+<h2>2-1. 照片縮一半，怎麼留住小白點？</h2>
+<p>如果四格裡只有一格亮，直接平均就會把訊號沖淡。MaxPool 把每塊 2×2 裡最大的數留下來。看看左上角四格，哪個數會跑到右邊？</p>
+<div class="workbook"></div>
+<p>長寬各除以 2，面積就剩四分之一。接著兩次卷積把通道帶到 128。從這裡起，編碼器的教學核都保留對角通道的中心值，新開的空通道給 0，讓你看清池化本身改變了什麼。</p>
+</section>
+<section id="e3" data-name="E3 · 看更大的範圍">
+<h2>2-2. 每一格管的範圍變大了</h2>
+<p>再做一次池化。原圖上分散的亮點可能落在同一格，輪廓的位置開始沒那麼準。這一段保留 E3，稍後可以把這個尺度的線索交給解碼器。</p>
+<div class="workbook"></div>
+<p>三次 3×3 卷積都補一圈 0，步幅為 1。輸出寬高仍然是 128 和 72，通道增加到 256。</p>
+</section>
+<section id="e4" data-name="E4 · 降低運算量">
+<h2>2-3. 哪裡省下了計算？</h2>
+<p>E4 只剩 36 × 64 = 2304 個位置。固定核大小與通道數時，空間乘加量只剩全解析度的 1/64。實際網路還會加寬通道，所以整體成本不能直接除以 64。</p>
+<div class="workbook"></div>
+<p>這一層既會往下走，也會直接送去小波分支。解碼時還拿得到它的局部變化。</p>
+</section>
+<section id="e5" data-name="E5 · 保留全景">
+<h2>2-4. 最深一層還知道球心嗎？</h2>
+<p>四次池化後，一個池化區就橫跨原本 16×16 的位置。看見一格很亮，仍然無法直接回答球在這 256 個位置中的哪裡。</p>
+<div class="workbook"></div>
+<p>兩層、兩層、三層、三層、三層，加起來是 13 個卷積。這份 Beta 在 E5 後面就停下來，保留 18×32 的網格。</p>
+</section>
+<section id="pyramid" data-name="五層特徵圖">
+<h2>3. 把五張特徵圖排在一起</h2>
+<p>固定看第 1 通道，也就是第二幀亮差的路徑。圖都拉成同樣大小，方便你比較一個位置涵蓋了多少畫面。</p>
+<div id="features"></div>
+<p>越往下看，位置越粗。E1 的結果送進 E2 後就完成任務。E2、E3、E4 提供旁路，E5 則幫忙調整整張圖的特徵。</p>
+</section>
+<section id="haar" data-name="Haar · 拆成四個頻帶">
+<h2>4. 除了亮不亮，還能留下哪一邊比較亮嗎？</h2>
+<p>最大值沒告訴我們亮點在左邊還是右邊。換個方法，把 E4 投影到 64 通道。在每塊 2×2 上，Haar 小波同時算和與差。先沿寬做 A · Hᵀ，再沿高做 H · B。</p>
+<p class="shape">H = [[1, 1], [1, −1]] ÷ √2　　H · A · Hᵀ = [[LL, HL], [LH, HH]]</p>
+<div class="workbook"></div>
+<div id="bands"></div>
+<p>LL 是四格總和除以 2。LH 看上減下，HL 看左減右，HH 看兩條對角線的差，三項也各除以 2。這能保留被縮圖吃掉的方向資訊，白線本身也會有邊緣，所以還得配合其他線索判斷。</p>
+</section>
+<section id="wave" data-name="三路小波與捷徑">
+<h2>5. 三種尺寸如何放在一起？</h2>
+<p>把四個頻帶依 LL、LH、HL、HH 排成 256 個通道。主路用 3×3 卷積讀它們，LeakyReLU 讓負數乘 0.01。旁邊再留一條步幅 2 的卷積捷徑，把原特徵加回來。</p>
+<p class="shape">E4 → g₁　36×64 → 18×32<br>E3 → g₂　72×128 → 36×64 → 18×32（步幅 2）<br>E2 → g₃　144×256 → 72×128 → 18×32（步幅 4）</p>
+<div class="workbook"></div>
+<p>三路現在都是 [1,64,18,32]。g₃ 最後用 2×2 核跨四格，會跳過部分位置。這和連做兩次池化的採樣範圍不同。</p>
+</section>
+<section id="fusion" data-name="融合 · 產生初始狀態">
+<h2>5-1. 讓全景調整局部細節</h2>
+<p>照程式的順序，把 g₃、g₁、g₂ 疊成 192 通道，再用 1×1 卷積混成 64 通道。原本的 E5 經投影、卷積及全域平均，得到每個通道的一個摘要。</p>
+<p>兩個 1×1 卷積中間隔著 ReLU，最後把 128 個數對半分，得到調強弱的 ω 和調基準的 β。每個通道的 576 個位置共用同一對參數。</p>
+<p class="shape">y₁ = F ⊙ (1 + ω) + β　　[1 × 64 × 18 × 32]</p>
+<div class="workbook"></div>
+<div class="reader"><h3>對照作者的 DDF 圖</h3>
+<p><a href="https://github.com/Gi-gigi/TrackNetV6/blob/main/assets/Figure3.jpg">作者概念圖</a>畫的是 LL 產生參數去調節三個高頻帶。公開 Beta 把四帶一起卷積，再用 E5 產生參數調整三路融合結果。這裡的數字和架構圖都跟著 Beta，初始狀態記作 y₁。</p></div>
+</section>
+<section id="cscp" data-name="CSCP · 建立查詢">
+<h2>6. 這個亮點值得多看一眼嗎？</h2>
+<p>現在手上有兩份資訊。一份是編碼器看到的 X，另一份是解碼器目前的猜測 y。跨尺度預測器 CSCP 先把 X 投影到 64 通道，再與 y 相加，得到 F。第一階用 E5，後面依序用 E4、E3、E2。</p>
+<p>解析度越高，讓每個位置跟全圖逐一比對就越貴。查詢端固定縮到 18×32。卷積後把通道放到最後，每個位置是一列，列裡有 64 個特徵。</p>
+<div class="workbook"></div>
+<p>一共有 576 列查詢。第二幀的球附近對應第 10 列、第 15 欄，攤平後索引是 10 × 32 + 15 = <b>335</b>。記住它，下一步要用。</p>
+</section>
+<section id="keys" data-name="多尺度 · 46 份參考">
+<h2>6-1. 球附近和整座球場，都拿來參考</h2>
+<p>只看緊鄰的幾格，可能把球網上的亮點當成球。參考端先從 F 算出 D = Conv(F) + F，再依序做膨脹率 1、2、4、8 的卷積。每次仍取 3×3 個樣本，最遠的一路可以跨過 17 格的範圍。</p>
+<p>每一路先在各通道分開看空間，接著用 1×1 卷積處理通道。第一路讀 D，下一路讀 D 加前一路的結果。四路相加後再融合一次，加回 D，接著切三種網格取最大值。</p>
+<div class="workbook"></div>
+<p class="shape">1×1 + 3×3 + 6×6 = 46　　K 的輸入 [1 × 46 × 64]</p>
+<p>一份看整張，九份看大區域，三十六份看局部。最後一次選單裡有三種網格的數值，可以對照哪幾格留下了最強訊號。</p>
+</section>
+<section id="scores" data-name="Q · Kᵀ 相似度">
+<h2>6-2. 576 個位置，各自問 46 次</h2>
+<p>亮度差很大的兩列，直接相乘時數值大的一列容易佔優勢。LayerNorm 先取這一列 64 個數的平均，扣掉平均後平方再取平均，得到變異數。用差值除以 √(變異數 + ε)，再套用縮放、偏移和線性投影。</p>
+<p class="shape">Q [1 × 576 × 64] · Kᵀ [1 × 64 × 46] = S [1 × 576 × 46]</p>
+<div class="workbook"></div>
+<p>這張表一共 26496 格。如果在第四階直接讓 144 × 256 個位置彼此比較，單張分數表就要 1358954496 格。這是分數表的格數比較，還沒把卷積等工作算進去。</p>
+</section>
+<section id="gate" data-name="空間權重 · 還原細節">
+<h2>6-3. 把 46 個分數變成一個權重</h2>
+<p>有些亮點只有一個區域很像球，有些亮點在許多區域都能找到支持。<a href="https://github.com/Gi-gigi/TrackNetV6/blob/9a6e4b0443abe11edb52cf3a0297f49dafc17f11/TrackNet-main/models/utils.py">Beta 的注意力程式</a>把兩種線索一起用。每列取最大和平均，相加再除以 √64。現在才沿著 <b>576 個位置</b>做 softmax。</p>
+<div id="attention"></div>
+<details><summary>核對第一階第 335 列的 46 個分數</summary><div id="score-row"></div></details>
+<div class="workbook"></div>
+<p>把權重排回 18×32，逐格乘上查詢端卷積特徵，64 個通道共用這一張圖。接著升到 128 通道、用 GELU、對回這一階的解析度，再降回 64 通道、用 GELU，最後加回 F。GELU(x) = x · Φ(x)，Φ 是標準常態的累積機率。</p>
+<p>這裡沒有再乘一張 V 矩陣。把 CSCP 的輸出減掉目前狀態 y，就得到這一階建議的變化量 f。</p>
+</section>
+<section id="pcc" data-name="PCC · 比對預測">
+<h2>7. 把猜測放大，再跟細節核對</h2>
+<p>想像你只用 18×32 的格子圈住球。一放大，這個圈可能把白線也罩進去。先照 f 往前猜一小步，得到 ŷ。下一節會把每個係數算出來，眼前先看第一階的 ŷ₂ = y₁ + f₁ ÷ 4。</p>
+<p>校正器 PCC 把 ŷ 先卷積再放大成 U。另一邊，把解析度高一級的特徵投影成 A。沿通道拼在一起得到 128 通道，再分兩路。</p>
+<div class="workbook"></div>
+<p>主路有三個 RepVGG 方塊。每個方塊把 3×3 和 1×1 兩路各自做完卷積、BN、ReLU，再相加做一次 ReLU。前者會看鄰格，後者能留下這一格本來的值。</p>
+</section>
+<section id="correct" data-name="校正斜率">
+<h2>7-1. 新線索要把預測拉回多少？</h2>
+<p>如果只看主路，原本的預測可能被一連串卷積洗掉。捷徑直接讀剛才的 128 通道，做 1×1 卷積、BN、ReLU，再和主路相加。</p>
+<div class="workbook"></div>
+<p>用校正器的結果扣掉 U，就得到下一個尺度的預估斜率 f̂。正數代表這個通道應該加強，負數代表應該減弱。下面要把它跟先前的斜率放在一起。</p>
+</section>
+<section id="am2" data-name="AB1 → AM2">
+<h2>8. 先猜一步，再用兩端的線索修正</h2>
+<p>有了放大後的畫面，難道每一次都要從頭找球？這裡把解碼器想成一份持續修正的特徵圖。nmODE 描述特徵怎麼變，線性多步法（LMM）把先前算過的斜率也拿來用。</p>
+<p><b>四階走的是特徵尺度，三幀才是影片時間。</b> 步長 h = 1/4 沒有秒數單位。AB 是 Adams–Bashforth 預測，AM 是 Adams–Moulton 校正。記號 ↑ 表示先用雙線性插值對到目標大小。</p>
+<div class="formula">ŷ₂ = y₁ + f₁ / 4<br>y₂ = ↑y₁ + (f̂₂ + ↑f₁) / 8</div>
+<p>第一個式子只有目前的斜率。第二個把兩端平均，所以分母是 4 × 2。插值關閉角點對齊時，輸出位置 i 會對到 (i + 0.5) × 輸入長度 ÷ 輸出長度 − 0.5。上下左右的距離決定四個鄰居各佔多少。</p>
+<div class="workbook"></div>
+<p>一次校正後得到 y₂ [1,64,36,64]。注意預測值先送進 PCC，校正的起點仍是放大的 y₁。</p>
+</section>
+<section id="am3" data-name="AB2 → AM3">
+<h2>8-1. 第二階，把上一次也算進來</h2>
+<p>只沿著最新斜率往前走，容易忽略變化的方向。這次用 E4 和 y₂ 算 f₂，參考上一次的 f₁，再拿 E3 校正。下面同一個式子裡的斜率都已經對齊到同樣大小。</p>
+<div class="formula">ŷ₃ = y₂ + (3f₂ − f₁) / 8<br>y₃ = ↑y₂ + (5f̂₃ + 8↑f₂ − ↑f₁) / 48</div>
+<div class="workbook"></div>
+<p>校正的分母是 12 × 4。三個係數 5 + 8 − 1 = 12，假如三個斜率都一樣，合起來還是走四分之一步。y₃ 的 shape 是 [1,64,72,128]。</p>
+</section>
+<section id="am4" data-name="AB3 → AM4">
+<h2>8-2. 第三階，回到還看得見小球的尺度</h2>
+<p>用 E3 算出 f₃，拿 E2 的細節來做最後一次校正。舊斜率如果還停在小網格，下面這些加減就無法逐格進行。</p>
+<div class="formula">ŷ₄ = y₃ + (23f₃ − 16f₂ + 5f₁) / 48<br>y₄ = ↑y₃ + (9f̂₄ + 19↑f₃ − 5↑f₂ + ↑f₁) / 96</div>
+<div class="workbook"></div>
+<p>校正分母是 24 × 4。現在得到 y₄ [1,64,144,256]。同一塊亮區，在這裡比起點多了 64 倍的空間位置可以描述。</p>
+</section>
+<section id="ab4" data-name="AB4 · 最後一次預測">
+<h2>8-3. 第四階為什麼沒有再校正？</h2>
+<p>Beta 的解碼器到 E2 為止。用它和 y₄ 算出 f₄ 後，沒有再取 E1 做校正。把四個斜率照最新到最舊的順序排好，直接往前算。</p>
+<div class="formula">y₅ = y₄ + (55f₄ − 59f₃ + 37f₂ − 9f₁) / 96</div>
+<div class="workbook"></div>
+<p>55 − 59 + 37 − 9 又回到 24。最後 y₅ 的 shape 仍然是 [1,64,144,256]，下一步才回到輸入尺寸。</p>
+</section>
+<section id="heads" data-name="四個輸出頭">
+<h2>9. 讓四個尺度一起回答</h2>
+<p>只看最細的那一階，可能錯過粗尺度留下的線索。每階都用自己的 1×1 卷積把 64 個通道變成 3 個。對應程式裡從 0 起算的輸出頭，使用順序是 3、0、1、2。</p>
+<div id="stages"></div>
+<p>這次插值開啟角點對齊，位置 i 對到 i × (輸入長度 − 1) ÷ (輸出長度 − 1)。從上一步切過來時，要記得換公式。</p>
+<div class="workbook"></div>
+<p>每一階現在都有 [1,3,288,512] 的分數圖。圖上較亮的地方代表分數較高，這時還沒有做 sigmoid。</p>
+</section>
+<section id="heat" data-name="融合與 sigmoid">
+<h2>9-1. 同一格，在三幀裡各有多像球？</h2>
+<p>第四階放最前面，依序接上第三、第二、第一階。4 × 3 = 12 個通道，最後一個 1×1 卷積把它們混成 3 個分數。教學權重分別給 18、6、2、1，每幀再扣 4，讓沒有亮差的背景維持低分。</p>
+<div class="workbook"></div>
+<p class="shape">[1 × 12 × 288 × 512] → [1 × 3 × 288 × 512]<br>σ(z) = 1 ÷ (1 + exp(−z))</p>
+<div id="readout"></div>
+<p>回到開頭盯著的那一格。第二幀的分數升高了，第一幀和第三幀仍接近背景。這些是教學模型的熱圖強度，沒有做真實賽事的機率校準。</p>
+</section>
+<section id="coords" data-name="回到球場 · 球心">
+<h2>10. 算完了，球到底在哪裡？</h2>
+<p>模型的前向傳播到熱圖為止。要把球標回影片，還要做一小段後處理。照示範主流程，把每張圖裡<b>嚴格大於 0.5</b> 的格子留下，找外輪廓，選外接矩形面積最大的一塊。空遮罩就顯示沒有偵測到球。</p>
+<div id="result"></div>
+<p>第二幀的外接框從 (239,160) 開始，寬 9、高 8。向零取整，得到 x = int(239 + 9 ÷ 2) = 243，y = int(160 + 8 ÷ 2) = 164。回到 1280 × 720 原圖，兩軸各乘 2.5 再取整，球心落在 <b>(607,410)</b>。</p>
+<p>設定的第二幀球心是 (244,165)，算出的中心往左上各差 1 格，直線距離是 √2 ≈ 1.41 個模型像素。拖影、池化、插值、門檻和取整都可能影響中心。把最亮的那一格直接當球心，得到的也可能是另一個答案。</p>
+<h3>如果下一球完全被擋住呢？</h3>
+<p>拿掉羽球重算，三幀的場線仍在，但靜止部分的亮差為 0，沒有球通過門檻。這也暴露了這組權重的限制。球如果停住、完全被遮住，或背景跟著鏡頭移動，這個簡單的亮差規則就可能失效。不能用這個例子推估正式模型的準確率。</p>
+<details><summary>展開教學權重與重算方式</summary>
+<p>第一層用三幀亮度差，第二層用 [1,2,1] 的外積除以 16。後續編碼器用中心對角核。偏置預設為 0，BN 用固定統計量。小波路的 LL 乘 1/4，捷徑取步幅 2 的中心值乘 1/2，高頻保留正負兩路，三尺度分別給中心通道 0.01、細節通道 0.002。全域平均的縮放係數為 1，位移係數為 0.05。</p>
+<p>四個解碼投影倍率依序是 1/16、1/8、1/4、1。Q、K 用 0.5 倍單位矩陣。逐通道卷積用平滑核，逐點投影乘 1/4。GELU 前的兩次卷積各乘 4。PCC 主路讀 A/2，捷徑讀 A/2 + 3U/4。每個 RepVGG 各取一半平滑值與中心值。完整的固定權重和驗算程式在 <a href="https://github.com/chioujryu/ai-notes-mkdocs/tree/v2/tools/tracknetv6">重算目錄</a>。</p>
+</details>
+<h3>原始資料</h3>
+<ul>
+<li>Yu 等人，<a href="https://doi.org/10.1145/3805622.3810690">TrackNetV6: A Unified Framework for Lightweight and Robust Fast-Moving Tiny Ball Tracking</a>，ICMR 2026。</li>
+<li><a href="https://github.com/Gi-gigi/TrackNetV6/blob/main/assets/Supplementary/Appendix.pdf">作者補充資料</a>的圖 2、表 1 與 <a href="https://github.com/Gi-gigi/TrackNetV6/blob/main/assets/Figure3.jpg">網路架構圖</a>。本文多步法的係數和正負號按公開程式逐一核對。</li>
+<li><a href="https://github.com/Gi-gigi/TrackNetV6/tree/9a6e4b0443abe11edb52cf3a0297f49dafc17f11">作者示範版 9a6e4b0</a>，包含模型、注意力與影片後處理。</li>
+</ul>
+<footer><a href="#story">回到開頭 ↑</a><a href="../../">AI Notes 首頁</a></footer>
+</section>
+</main>
+</div>
+</body>
+</html>

@@ -144,6 +144,7 @@ nav:
               - OCR / Document AI: vision/tasks/ocr-docai.md
               - Video Understanding: vision/tasks/video-understanding.md
               - TrackNetv5: vision/tasks/tracknetv5.html
+              - TrackNetv6: vision/tasks/tracknetv6.html
 
       - Audio:
           - Overview: audio/README.md
