@@ -256,6 +256,9 @@ nav:
       - GAN (Optional):
           - Overview: generative/gan/README.md
 
+  - Deepop Research:
+      - Qwen3.5 互動故事剪輯: deepop-research/qwen3.5-interactive-story.html
+
   - Data:
       - Overview: data/README.md
       - Data Curation:

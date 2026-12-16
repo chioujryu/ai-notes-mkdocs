@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen3.5 如何把一支影片剪成互動故事？ · Deepop Research</title>
+<meta name="description" content="先選一段可頌盲測的故事，再逐步算出 Qwen3.5-4B 怎麼找證據、9B 怎麼選片，以及三個剪輯預測頭如何運作。">
+<link rel="stylesheet" href="assets/lesson.css">
+<script type="module" src="assets/lesson.js"></script>
+</head>
+<body>
+<a class="skip" href="#problem">跳到計算講義</a>
+<header>
+  <nav aria-label="筆記導覽">
+    <a class="brand" href="../"><svg aria-hidden="true" width="27" height="27" viewBox="0 0 28 28"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg><span>AI Notes</span></a>
+    <a class="crumb" href="#story">Deepop Research</a>
+    <a class="read" href="#problem">看推導</a>
+    <label class="precision">小數 <select id="digits" aria-label="矩陣小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+  </nav>
+  <div id="progress"></div>
+</header>
+<main>
+<section id="story" data-name="可頌盲測">
+  <h1>Qwen3.5 如何把一支影片剪成互動故事？</h1>
+  <p class="lead">「我家的可頌，我咬一口就知道。」老闆蒙上眼睛，盲測三家店的可頌。吃到第三盤，他舉起了分數牌。</p>
+  <div id="player"><noscript>請開啟 JavaScript 來選擇分鏡、查看架構圖及驗算矩陣。下方仍可閱讀故事與算式說明。</noscript></div>
+  <div class="under"><span>虛構分鏡　·　原片 08:40　·　每條路 00:40</span><a href="#problem">拆開這 40 秒，看模型怎麼算 ↓</a></div>
+</section>
+<div class="layout">
+  <aside aria-label="架構圖與計算步驟">
+    <div class="pager">
+      <button id="back" aria-label="上一步"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg></button>
+      <select id="jump" aria-label="跳到計算步驟"></select>
+      <button id="next" aria-label="下一步"><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+      <button id="reveal" aria-controls="drawing" aria-expanded="false">看圖</button>
+    </div>
+    <div id="mini"></div>
+    <div id="drawing">
+      <div id="diagram"></div>
+      <div class="legend"><span id="caption"></span><button id="overview">看總圖</button></div>
+      <p class="hint">橙框是目前步驟。點圖中的方塊可以跳到對應的算式。</p>
+    </div>
+  </aside>
+  <article>
+    <section id="problem" data-name="剪輯師的難題">
+      <h2>同一句話，為什麼有一路不能剪？</h2>
+      <p>想像你是剪輯師。你有 520 秒素材，得讓觀眾在 40 秒內看懂這場盲測。你可以刪掉很多空白，卻得保住一句話。</p>
+      <blockquote>「等一下，三號是我家的？我剛剛給自己兩分？」</blockquote>
+      <p>選 A 的人早就看過名牌，他在等老闆的表情。選 B 的人只聽過「奶油味太重」，如果結尾只放老闆瞪大眼睛，他根本不知道老闆在驚訝什麼。</p>
+      <p>所以我們把工作拆開。<b>4B 負責找證據</b>，先釐清每一段看得到什麼。<b>9B 負責安排順序</b>，拿已核對的片段排故事。最後，程式把兩條路各走一次，檢查每個按鈕有沒有兌現。</p>
+      <h3>這堂課的數字怎麼讀？</h3>
+      <p><b>原尺寸</b>依官方設定標出 shape。一個位置橫放一列，特徵直排成欄，省略最外層 batch = 1。<b>完整小算例</b>把隱藏寬度縮成 4，保留所有層，讓你看見每個數字。先用「下一式」讀一行，再展開整段核對。</p>
+      <p>「·」代表矩陣乘法，「⊙」代表同位置相乘。單一列或一個數會複用到所有適用的位置。運算保留精度，只有畫面四捨五入。兩個示範模型都用固定教學權重，沒有載入官方模型或實拍影片。</p>
+      <details><summary>大矩陣的節選數字是怎麼來的？</summary><p>每個乘法單獨練一次原尺寸。例如把 A 的某欄複製 3 份，對應的 B 列就平分成 3 份，內積保持相同。外側列、欄循環取值。程式把所有內積項都加完才顯示角落幾格。這些數字只示範該步的尺寸，連續傳到下一層的是完整小矩陣。輸入 ID 則由 Qwen 分詞器實際切出。</p></details>
+    </section>
+    <section id="timeline" data-name="對齊原片">
+      <h2>先找到「兩分」在哪一秒</h2>
+      <p>畫面在第 196 秒切到分數牌，老闆卻還沒說完。要是你看到換鏡就切，觀眾可能只聽見「三號？十分裡面……」。我們先把每個鏡頭當成候選，等整句話說完再決定切點。</p>
+      <div class="strip" aria-label="原片第 194 秒至 199 秒"><span>194 s<br><b>指向 3 號</b></span><span>196 s<br><b>鏡頭換到牌子</b></span><span>198 s<br><b>說完兩分</b></span></div>
+      <p>語音辨識先給逐字稿，強制對齊再把台詞放回原片。S31 在 <b>[194.300, 198.600)</b> 秒，選 E03 的 <b>[194, 199)</b> 秒，就留了 0.3 秒開頭和 0.4 秒收尾。右括號代表不包含終點。S32 在 [200.200, 207.600) 秒談奶油味，另外保留成 E04。</p>
+      <div id="eventTable"></div>
+      <details><summary>完整影片怎麼處理？從 AutoClip 到互動剪輯</summary>
+        <p>先沿用 AutoClip 的索引、找段落和收尾檢查。互動版多記一件事，每一路觀眾已經知道哪些事。說話、動作、畫面文字都要有能回查的時間和 ID，無聲翻牌也算證據。</p>
+        <ol><li>用 ffprobe 讀時長、旋轉與原始 PTS。這份提案處理大於 0 秒、最多 600 秒的素材。可變幀率用時間戳對回原片。</li>
+        <li>以 PySceneDetect 找切鏡候選，加入停頓、動作結束和字幕更新。快速運鏡容易誤切，長鏡頭則補固定視窗。</li>
+        <li>用 Qwen3-ASR 轉錄，再交給 ForcedAligner 對齊。試用 240 秒視窗、重疊 5 秒，重疊字幕按時間和文字去重。對不準就標低信心。</li>
+        <li>先每窗 30 秒、重疊 3 秒，以每秒一幀粗看。分數牌一閃而過就局部重看，每秒 4 至 8 幀。切點前後約一秒再聽一次，數字衝突交給人確認。</li></ol>
+        <p>這些是第一輪試驗值。每段的重要動作可能短得多，實際要依素材調整。</p>
+      </details>
+    </section>
+    <section id="pixels" data-name="RGB 與時間" data-fig="vision">
+      <h2>30 張畫面，為什麼會有 2,700 個位置？</h2>
+      <p>拿原片 03:00 到 03:30 這一窗，每秒取一幀，假設處理後每幀高 320、寬 576。每兩幀綁在一起，每張畫面切成 16 × 16 的小格。</p>
+      <div class="formula">[30 × 320 × 576 × 3] → 網格 [15 × 20 × 36]<br>15 × 20 × 36 = 10,800 塊<br>3 色 × 2 幀 × 16 × 16 = 每塊 1,536 個數</div>
+      <p>晚一點還會把相鄰的四塊合併。10,800 ÷ 4 = <b>2,700 個視覺 token</b>。這個數字先記著，等下要核對有沒有放對位置。</p>
+      <div id="swatches"></div>
+      <p>手算時，把分數牌簡化成兩張 2 × 4 色格圖，畫面上的深色代表筆畫。每個小格含兩幀、三色，共 6 個數。紅色 60 會變成 (60 ÷ 255 − 0.5) ÷ 0.5 ≈ −0.5294。把每個顏色拉到相近的尺度，就不會拿 255 跟只有零點幾的特徵直接混算。</p>
+      <div data-calc="pixels"></div>
+    </section>
+    <section id="patch" data-name="切塊與投影" data-fig="vision">
+      <h2>把兩幀裡的筆畫放到同一列</h2>
+      <p>第一列按「紅前、紅後、綠前、綠後、藍前、藍後」排列。原模型每個顏色在每幀還要走完 16 × 16 格。卷積核大小和步幅相同，所以可以攤平，直接用下面的矩陣乘法。</p>
+      <div class="formula">P [10800 × 1536] · W [1536 × 1024] = Y [10800 × 1024]</div>
+      <p>每列加同一份偏置，再把 48 × 48 的位置表插值到畫面網格。這樣即使左右兩格顏色一樣，模型還能分辨是哪一盤。</p>
+      <div data-calc="patch"></div>
+    </section>
+    <section id="vit" data-name="視覺注意力" data-fig="vision">
+      <h2>一小截墨水，怎麼和旁邊的筆畫連起來？</h2>
+      <p>讓每一塊拿著 Q 去比對鄰居的 K，再照相似程度拿回 V。先做 LayerNorm，扣掉每列平均，除以標準差，再縮放、平移。空間 RoPE 把高和寬放進 Q、K 的旋轉角度。</p>
+      <p>4B 有 16 個頭，每頭 1024 ÷ 16 = 64 維。同一對幀有 20 × 36 = 720 塊，可以互相看。這裡每頭每組的注意力表是 <b>720 × 720</b>，沒有一次拿整段 10,800 塊互比。</p>
+      <div class="formula">P = Softmax(Q · Kᵀ ÷ 8)　　內容 = P · V</div>
+      <p>接回殘差後，再經一次 LayerNorm 和 GELU 前饋網路。小例子用 1 頭 4 維，分母改成 √4。下拉選單可以查 24 層的每一層。</p>
+      <div data-calc="vit"></div>
+    </section>
+    <section id="merge" data-name="四塊合一" data-fig="vision">
+      <h2>四個位置合成一個，少掉多少工作？</h2>
+      <p>先把四個相鄰位置正規化，依序接成一列。四列各有 1,024 個數，接起來就是 4,096。再經兩次投影和中間的 GELU，對齊語言模型的 2,560 維。</p>
+      <div class="formula">[10800 × 1024] → [2700 × 4096] → [2700 × 2560]</div>
+      <p>只看視覺位置，長度縮到四分之一，後面完整注意力的分數格數就降到十六分之一。代價是小字更難辨認，所以碰到關鍵分數還要回原片放大確認。</p>
+      <div data-calc="merge"></div>
+    </section>
+    <section id="fusion" data-name="圖文交錯" data-fig="vision">
+      <h2>字幕說「三號」，對應到哪個畫面？</h2>
+      <p>每對幀取平均時間。視窗裡第 0、1 秒變成 <code>&lt;0.5 seconds&gt;</code>，換回原片是 180.5 秒。這段文字後接視覺開始標記、180 個影片占位符、結束標記。15 組排完，再加逐字稿和問題。</p>
+      <div class="formula">2,700 個視覺位置 ＋ 100 個時間文字 token<br>＋ 30 個視覺邊界 ＋ 60 個前後文 token ＝ 2,890</div>
+      <div id="videoPrompt"></div>
+      <p>先照 ID 取詞向量，再用視覺輸出換掉占位符。時間戳是文字，M-RoPE 的三個位置索引另算。每對幀各有自己的圖塊網格，不會把第 194 秒直接拿來當旋轉角度。</p>
+      <div data-calc="fusion"></div>
+    </section>
+    <section id="delta" data-name="保留與寫入" data-fig="delta">
+      <h2>每次都翻回去看，影片一長就很貴</h2>
+      <p>4B 和 9B 都有 32 層語言解碼器。每組先用三層 Gated DeltaNet 更新固定大小的記憶，第四層再完整回看，總共八組。前者省下逐對比較，後者有機會找回摘要裡漏掉的線索。</p>
+      <p>先做 RMSNorm，每列除以 √(平方平均 + 10⁻⁶)，再乘有效倍率。投影出 Q、K、V，三者合共 2,048 + 2,048 + 4,096 = 8,192 欄。逐通道卷積只讀現在與前三個位置，再套 SiLU。16 組 Q、K 各供兩個 V 頭使用。</p>
+      <div class="formula">β = σ(b)　　α = exp(−exp(A_log) ⊙ softplus(a + 偏置))</div>
+      <p><b>α 管舊資訊留多少，β 管新資訊改多少。</b> 比如前一句在談二號，現在已經換到三號，就需要讓舊資訊退一點。還有一個 z，留到讀出時才用。</p>
+      <div data-calc="delta"></div>
+    </section>
+    <section id="memory" data-name="記憶修正" data-fig="delta">
+      <h2>記錯分數，怎麼只改錯的部分？</h2>
+      <p>把記憶想成一張查詢表。先讓舊記憶打折，用這次的 k 查出原本猜的值。拿 v 減掉猜測，得到需要修改的差。差是零就不用再抄一次。</p>
+      <div class="formula">D = α S舊　　δ = β (v − k · D)<br>S新 = D + kᵀ · δ　　o = (q ÷ √128) · S新</div>
+      <p>原模型每個值頭的 S 有 128 × 128 格。小例子是 2 × 2，從全零出發，先把正規化後的 q 除以 √2。選第二列以後的運算，就能看到舊記憶怎麼傳下來。各頭讀完再做 RMSNorm、乘 SiLU(z)、合併、投影，最後加回輸入。</p>
+      <div data-calc="memory"></div>
+    </section>
+    <section id="gated" data-name="完整注意力" data-fig="attention">
+      <h2>第四層回頭核對原句</h2>
+      <p>「兩分」可能指二號，也可能指評分。這一層能直接比較目前位置與前面的「三號」。每個查詢頭把投影切成 Q 和輸出閘，16 個 Q 頭共用 4 個 K、V 頭。每頭寬 256，分數要除以 √256 = 16。</p>
+      <p>Q 和 K 先做頭內 RMSNorm。M-RoPE 把其中 64 維組成 32 對，依時間、高、寬交錯分 11、11、10 對。手算每個 Q 頭 8 維，只轉前三對。右上角加 −∞，讓現在看不到未來的答案。</p>
+      <div class="formula">P = Softmax(Q · Kᵀ ÷ 16 + M)<br>O = concat(P · V) ⊙ σ(gate)</div>
+      <div data-calc="gated"></div>
+    </section>
+    <section id="ffn" data-name="SwiGLU" data-fig="attention">
+      <h2>看完前後文，哪些特徵值得送下去？</h2>
+      <p>注意力負責把別的位置的資訊帶過來，接著每一列自己整理。正規化後算兩條投影，一條產生內容，一條經過 SiLU 控制內容。兩者逐項相乘再降維，加回殘差。</p>
+      <div class="formula">N = RMSNorm(U)<br>Y = U + (SiLU(N · Wg) ⊙ (N · Wu)) · Wd</div>
+      <p>4B 的中間寬度為 9,216，9B 為 12,288。這兩個版本每層都走稠密 FFN。想看專家怎麼分工，可以對照<a href="../llm/models/qwen3.5.html">讀收據的 397B 篇</a>。</p>
+      <div data-calc="ffn"></div>
+    </section>
+    <section id="evidence" data-name="4B 事件輸出">
+      <h2>能確認兩分，還不能確認店名</h2>
+      <p>第 32 層輸出經過最後一次 RMSNorm，取末列乘上 LM Head。4B 的輸入詞表和輸出權重共用參數。這次只示範「分數」欄位的下一個數字，小詞表把模糊筆畫的兩個候選設成 2 和 8。</p>
+      <div data-calc="output"></div>
+      <div id="score"></div>
+      <p>把這個數字拿去跟 S31 和第 197 秒的畫面核對。此時店名還沒入鏡，所以事件表必須保留「未知」。下方是依講義整理的事件紀錄，只有分數欄來自上面這一步。</p>
+      <pre id="record"></pre>
+    </section>
+    <section id="planner" data-name="9B 故事編排">
+      <h2>換 9B 上場，怎麼把事件變成選項？</h2>
+      <p>第二輪接收核對過的七筆事件、兩張關鍵幀和 40 秒限制。它會重新分詞及編碼。直接把 4B 的 2,560 維塞進 9B 的 4,096 維輸入，尺寸就對不上。</p>
+      <p>兩張關鍵幀各 320 × 576，靜態圖片各自複製一幀，共 1,440 塊。9B 的視覺編碼器有 27 層，寬 1,152，合併後得到 360 × 4,096。兩張圖各自做視覺注意力。</p>
+      <div class="switch" role="group" aria-label="切換編排目標"><button data-goal="A">A　先看名牌</button><button data-goal="B">B　先聽評語</button></div>
+      <div id="planPrompt"></div>
+      <p>兩輪都保留分詞後的完整 ID。為了看清楚最後一個字怎麼變，小算例把共用背景壓成「事件表」，讓目標詞成為兩次計算唯一改動的輸入。用下面的選單，可以從像素一路重算到第 32 層。</p>
+      <div data-calc="planner"></div>
+    </section>
+    <section id="choice" data-name="選出片段 ID">
+      <h2>E0 後面該接 4 還是 5？</h2>
+      <p>分詞器把 E04 切成 [36, 15, 19]，E05 切成 [36, 15, 20]。前兩個 token 都一樣。我們先給定 JSON 前綴和 E0，只比較最後一個數字。9B 有獨立的輸出權重。</p>
+      <div data-calc="choice"></div>
+      <div id="answers"></div>
+      <p>候選已由編輯縮到兩段。上面展示的是這兩段之間的條件機率。兩次使用同一組手工設定的權重，結果只說明目標怎麼影響選片，無法用來評估真實剪輯品質。</p>
+      <p>先確定下一幕有名牌，再寫「偷看 3 號是哪家店」。如果畫面只有一句嫌奶油味的評語，就換成「聽他嫌 3 號哪裡不好」。選項可以說明會看到什麼，不能把店名先說破。</p>
+    </section>
+    <section id="feature" data-name="片段特徵" data-fig="temporal">
+      <h2>如果常常切錯地方，還能加什麼？</h2>
+      <p><b>從這裡開始是研究提案。</b> 前面兩輪已經能排出一版故事。如果剪輯師老是在拉切點，或片段常接錯，才考慮在凍結的 4B 旁邊增加時序編碼器和三個預測頭。這些模組還沒有實驗成績。</p>
+      <p>把每一段分開送進 4B，取最後一個有效輸入位置的向量。取的是回答之前的狀態，不能先餵標準答案。需要能讀取隱藏狀態的環境，只有文字回覆的介面無法提供 H。</p>
+      <div class="formula">H [7 × 2560] · W [2560 × 512] + b [1 × 512]<br>＋ T [7 × 3] · W時間 [3 × 512] = X₀ [7 × 512]</div>
+      <p>原片 520 秒。E03 用 [194, 199, 5] ÷ 520，讓模型知道它在哪裡、佔多久。下方七列由同一個 4B 小模型逐段算出，可回查每段的輸入和中間值。</p>
+      <div data-calc="feature"></div>
+      <details id="clipTrace"><summary>回查任一片段的 4B 計算</summary><div data-calc="clip"></div></details>
+    </section>
+    <section id="encoder" data-name="雙向時序編碼" data-fig="temporal">
+      <h2>剪輯師可以先看結局</h2>
+      <p>想判斷 E03 的兩分值不值得留下，你得知道後面有沒有反轉。所以離線剪輯可以讓七段互相看，這裡拿掉語言生成的因果遮罩。真正寫按鈕時，才把尚未揭曉的內容隔開。</p>
+      <p>兩層雙向 Transformer，每層 8 頭，每頭 512 ÷ 8 = 64 維，分數除以 8。這裡假設正規化放在子層前面，FFN 擴到 2,048 維再縮回來。小算例改成 2 頭各 2 維，FFN 寬 8。第二層的 Z 會同時交給三個頭。</p>
+      <div data-calc="encoder"></div>
+    </section>
+    <section id="boundary" data-name="切點與顯著度" data-fig="temporal">
+      <h2>第一個頭，幫你微調剪刀落下的位置</h2>
+      <p>七列各輸出三個數。前兩個用 tanh 限制到正負一秒，代表起點、終點要往哪邊挪。第三個用 sigmoid 壓到 0 到 1，表示這段有多值得保留。</p>
+      <div data-calc="boundary"></div>
+      <p id="limits"></p>
+    </section>
+    <section id="role" data-name="敘事角色" data-fig="temporal">
+      <h2>第二個頭，這一幕在故事裡做什麼？</h2>
+      <p>同樣是老闆說話，「我一咬就知道」負責鋪陳，「只給兩分」製造轉折。每個片段對七種角色各打一個分數，逐列做 Softmax。下面每列加起來都是 100%。</p>
+      <div id="roles"></div>
+      <p id="mistake"></p>
+      <div data-calc="role"></div>
+    </section>
+    <section id="compatibility" data-name="下一段相容性" data-fig="temporal">
+      <h2>第三個頭，下一段能接誰？</h2>
+      <p>「我給兩分」接「奶油太重」很順。倒過來看，懸念就不一樣。每段各算一個離開向量和一個進入向量，用不同權重保留方向。這裡假設配對寬度為 64，小算例用 2。</p>
+      <div class="formula">S = (Z · W離開) · (Z · W進入)ᵀ　[7 × 7]<br>P = Softmax(S + M)</div>
+      <p>共同開場和結局由編輯固定，中間只留八秒。不能接的位置加 −∞。看 E03 那一列，還有兩條合法的路。E07 已結束，整列直接填零，避免把七個負無窮一起正規化。</p>
+      <div id="edges"></div>
+      <div data-calc="compatibility"></div>
+    </section>
+    <section id="search" data-name="路徑搜尋" data-fig="paths">
+      <h2>兩條路都留著，交給觀眾選</h2>
+      <p>如果每次只留最高分，到了 E03 就會把另一條路砍掉。我們用寬度 2 的束搜尋，每接一段，把機率相乘、秒數相加。超過 40 秒先刪掉，最後只保留能回到 E07 且滿 40 秒的路徑。</p>
+      <div id="paths"></div>
+      <div data-calc="search"></div>
+    </section>
+    <section id="validation" data-name="合流與輸出" data-fig="paths">
+      <h2>試著剪掉那句揭曉，看看哪條路出問題</h2>
+      <p>每條路都記一份「觀眾已知道什麼」。A 走過 E05，B 走過 E04。原片的 06:40 在這兩條成片裡都變成 00:22，但此刻兩邊知道的事不一樣。</p>
+      <div class="check"><label><input id="omit" type="checkbox"> E06 只留表情，剪掉「三號是我家的？」</label><p id="verdict" role="status"></p></div>
+      <p>程式先檢查 JSON 格式、ID 是否存在、證據是否吻合，再走過每條路找循環、死路、時長和劇透。引用出錯時附上原因讓模型重試一次。還是失敗，或兩個選項其實指向同一幕，就退回已核對的單線剪輯。</p>
+      <p>真正輸出時，依 ID 取原片時間。FFmpeg 用 trim 和 atrim 切音畫，用 setpts 和 asetpts 把時間歸零，統一格式後 concat，字幕依播放時鐘重排。每個節點預先編碼一次，播放器預載兩條分支開頭。等待選擇的時間不算片長，略過走預設路徑。另輸出預設 MP4 給不能互動的通路。</p>
+    </section>
+    <section id="data" data-name="資料與改進">
+      <h2>剪壞的版本也要留嗎？</h2>
+      <p>要。只有漂亮的成片，很難知道剪輯師為什麼把終點往後拖半秒。把 E03 剪到第 196 秒的失敗版本，正好可以教你什麼叫「切斷一句話」。</p>
+      <div class="overflow"><table><thead><tr><th>資料</th><th>要留下什麼</th><th>這次的反例</th></tr></thead><tbody>
+        <tr><th>原片與證據</th><td>授權、來源、句子、關鍵幀與時間</td><td>拿 S31 證明店名</td></tr>
+        <tr><th>可剪事件</th><td>可接受的入點、出點和完整動作</td><td>第 196 秒截斷台詞</td></tr>
+        <tr><th>選項與路徑</th><td>已知資訊、承諾和兌現時間</td><td>想看名牌卻播 E04</td></tr>
+        <tr><th>偏好與曝光</th><td>文案、左右順序、分派機率與續看</td><td>把略過當成主動選擇</td></tr>
+      </tbody></table></div>
+      <p>先用 100 支授權影片做盲測，按創作者和近重複影片分組，鎖住測試集。比較直接剪與先取證再編排，也用同一組原片比較 4B、9B 規劃。如果 9B 沒有減少人工修改，就沿用 4B。</p>
+      <details><summary>什麼時候才值得微調？</summary>
+        <p>漏看名牌先修抽幀。選項不好懂時，固定前文和目標片段，試收 1,000 到 3,000 組文案偏好，先測小型排序器。切點或接續常出錯才另收 300 到 500 支影片，逐個驗證三個頭。兩位編輯各剪一次，分歧交第三人判斷。</p>
+        <p>反覆寫錯格式或語氣，先提供範例與結構化輸出，再評估 LoRA 或偏好微調。以上數量是預算起點。訓練另確認授權，匿名記錄曝光，保留按原片移除衍生標註的能力。本篇只計算前向傳播。</p>
+      </details>
+    </section>
+    <section id="metrics" data-name="有效選擇率">
+      <h2>少了 100 次點擊，為什麼反而值得試？</h2>
+      <p>假設按鈕至少一半可見並持續一秒，算一次曝光。觀眾主動點選後還要看滿 min(5 秒, 分支時長 × 80%)。這裡每條分支 8 秒，所以門檻是 min(5, 6.4) = 5 秒。</p>
+      <div class="formula">有效選擇率 = 主動選擇且看滿門檻的次數 ÷ 有效曝光次數</div>
+      <div class="overflow"><table><thead><tr><th>假設文案</th><th>曝光</th><th>主動點擊</th><th>有效選擇率</th></tr></thead><tbody>
+        <tr><th>甲</th><td>1,000</td><td>620（62%）</td><td>310 ÷ 1,000 = 31%</td></tr>
+        <tr><th>乙</th><td>1,000</td><td>520（52%）</td><td>416 ÷ 1,000 = 41.6%</td></tr>
+      </tbody></table></div>
+      <p>乙少了 100 次點擊，卻多了 106 次有效選擇，高出 <b>10.6 個百分點</b>。略過、沒選仍留在分母。預設播放不算主動選擇，背景播放與快轉也不算有效觀看。</p>
+      <p>這是假設數據。真實實驗先比較單線版和互動版的全體完播率與觀看秒數，再固定片段，隨機交換文案和位置。若兩秒內退出、誤導回報或載入時間變差，就先停下來查原因。</p>
+    </section>
+    <section id="refs" data-name="資料來源">
+      <h2>回頭核對資料</h2>
+      <p>故事、時間碼與研究提案依據 Deepop Research 的《一支原片，兩種揭曉方式》。互動分鏡和小矩陣為本站教學示範。架構圖依設定與實作重繪。</p>
+      <ul class="refs">
+        <li>官方模型設定　<a href="https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json">Qwen3.5-4B</a>、<a href="https://huggingface.co/Qwen/Qwen3.5-9B/blob/main/config.json">Qwen3.5-9B</a>、<a href="https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/video_preprocessor_config.json">影片前處理</a></li>
+        <li>Transformers v5.4.0　<a href="https://github.com/huggingface/transformers/blob/v5.4.0/src/transformers/models/qwen3_5/modeling_qwen3_5.py">模型計算</a>、<a href="https://github.com/huggingface/transformers/blob/v5.4.0/src/transformers/models/qwen3_vl/processing_qwen3_vl.py">影片時間戳</a></li>
+        <li>剪輯與對齊　<a href="https://github.com/zhouxiaoka/autoclip">AutoClip</a>、<a href="https://github.com/QwenLM/Qwen3-ASR">Qwen3-ASR</a>、<a href="https://www.scenedetect.com/api/">PySceneDetect</a>、<a href="https://ffmpeg.org/ffmpeg-filters.html">FFmpeg</a></li>
+        <li>影片理解　<a href="https://arxiv.org/abs/2302.14115">Vid2Seq</a>、<a href="https://arxiv.org/abs/2107.09609">Moment-DETR</a>、<a href="https://openaccess.thecvf.com/content/ICCV2023/papers/Lin_UniVTG_Towards_Unified_Video-Language_Temporal_Grounding_ICCV_2023_paper.pdf">UniVTG</a></li>
+        <li>教學程式　<a href="assets/inputs.js">分詞結果</a>、<a href="assets/model.js">兩輪前向傳播</a>、<a href="assets/temporal.js">三個剪輯預測頭</a></li>
+      </ul>
+      <footer><a href="#story">再玩一次分鏡 ↑</a><a href="../llm/models/qwen3.5.html">Qwen3.5 收據篇</a><a href="../">AI Notes 首頁</a></footer>
+    </section>
+  </article>
+</div>
+</main>
+</body>
+</html>
