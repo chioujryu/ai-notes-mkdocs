@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrackNetv5｜同一顆羽球，兩套模型怎麼追？ · AI Notes</title>
+<meta name="description" content="用同一段羽球慢動作，一步步計算兩篇同名 TrackNetV5 的前向傳播。對照五幀 Motion Prompt、SCG 與三幀 MDD、R-STR 的矩陣和熱圖。">
+<link rel="stylesheet" href="assets/tracknetv5/lesson.css">
+<script type="module" src="assets/tracknetv5/lesson.js"></script>
+</head>
+<body>
+<a class="skip" href="#story">跳到筆記</a>
+<header>
+ <nav aria-label="網站及章節">
+  <a class="brand" href="../../"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle cx="14" cy="4" r="3.6" fill="currentColor"/></svg>AI Notes</a>
+  <span class="crumb">Vision　/　TrackNetv5</span>
+  <div class="chapters"><a href="#story">開場</a><a href="#a-input">五幀版</a><a href="#b-input">三幀版</a><a href="#result">看球路</a><a href="#compare">比較</a></div>
+  <label class="digits">小數<select aria-label="小數位數" id="precision"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+ </nav>
+ <div id="progress"></div>
+</header>
+<div class="layout">
+ <aside aria-label="架構與步驟">
+  <div class="pager">
+   <button id="prev" aria-label="上個區塊"><svg width="18" height="18" viewBox="0 0 20 20"><path d="m12 4-6 6 6 6"/></svg></button>
+   <select id="jump" aria-label="跳至計算區塊"></select>
+   <button id="next" aria-label="下個區塊"><svg width="18" height="18" viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button>
+   <button id="reveal" aria-expanded="false" aria-controls="drawing">看圖</button>
+  </div>
+  <div id="drawing"><div id="diagram"></div>
+   <div class="fig-caption"><span id="caption"></span><button id="mode">看總圖</button></div>
+   <div class="key"><i></i>正在算的區塊　<span>點圖可跳到該步驟</span></div>
+  </div>
+ </aside>
+ <main>
+  <noscript>請開啟 JavaScript 來計算手算矩陣、顯示互動架構圖和球路。</noscript>
+  <section id="story" data-name="球飛到哪裡了？">
+   <h1>TrackNetv5<span>同一顆羽球，兩套模型怎麼追？</span></h1>
+   <p class="lead">對手起跳殺球。你按下暫停，球拍旁邊只剩一小抹白色。那是羽球、球場上的白線，還是揮拍留下的殘影？</p>
+   <figure class="court">
+    <div id="court"></div>
+    <div id="frames" role="group" aria-label="逐幀查看同一球"></div>
+    <figcaption id="frameText" aria-live="polite"></figcaption>
+   </figure>
+   <p>往前倒一格，再往後看一格。白線留在原地，白點卻從左下跑到右上。現在就算第三格有一部分被擋住，你也能猜到球在哪裡。追球的關鍵，就藏在這幾格之間。</p>
+   <h2>為什麼有兩個 TrackNetv5？</h2>
+   <p>TrackNet 把「球在哪裡」改成「替畫面每個位置打分數」。一整張分數圖叫<strong>熱圖</strong>。V2 一次找出好幾幀的位置，V3 加入軌跡修補，V4 再用相鄰畫面的變化提醒模型往哪裡看。</p>
+   <p>後來有兩個團隊都用了 V5 這個名字。<a href="#a-input">Chang 團隊</a>把五幀的變化送到不同解析度的特徵圖。<a href="#b-input">Tang 團隊</a>分開記住變亮和變暗的位置，再讓三張草稿一起修正。接下來，我們把同一球交給兩邊各算一次。</p>
+  </section>
+  <section id="input" data-name="準備同一段球路">
+   <h2>把球場變成數字</h2>
+   <p>假設轉播是每秒 30 幀、1280 × 720。從第一幀到第五幀過了 4 ÷ 30 ≈ 0.133 秒。兩版都把畫面縮成寬 512、高 288。先看中間一小塊，把左上角叫作 (0, 0)，往右是 x，往下是 y。取值時，矩陣要先找第 y 列，再找第 x 欄。</p>
+   <div id="crop"></div>
+   <p>這是特地畫來練習的球路。右下角那一格羽球被球拍遮了一部分，所以比較暗。看最下面的白線，雖然比球亮，五幀都沒動。我們一直盯著 <b>(3, 3)</b>，也就是第 4 列、第 4 欄。</p>
+   <div class="formula">背景 RGB [1×3] = [85, 136, 85]<br>球影 RGB [1×3] = [153, 187, 153]<br>被遮住的球影 [1×3] = [125, 166, 125]<br>白線 RGB [1×3] = [210, 220, 210]</div>
+   <h3>怎麼讀下面的矩陣？</h3>
+   <p>先看<strong>原模型的 shape</strong>。B 是一次處理幾段影片，這裡 B = 1。T 是幀數，C 是通道數，H、W 是高和寬。寫 288×512 時，高在前。做卷積時，把每個視窗攤平放成一橫列，再算 A · B = C。⊙ 表示同位置相乘，Concat 表示把通道接起來。</p>
+   <p>再看<strong>實際手算</strong>。兩套都用 8×8 小球場和固定教學權重，保留各層的運算順序。矩陣下方標實算尺寸，數值用上一步的完整精度接著算。大表可上下、左右捲動。切換小數位數只影響顯示。這些是教學結果，不能當作原作者的實測預測。</p>
+   <h3>把這 8×8 格放回原尺寸</h3>
+   <p>假設這塊區域從縮圖的 (252, 140) 開始。那麼小圖的 (3, 3) 就是 (255, 143)。下面取第三幀紅色通道的第 142 至 144 橫列、第 254 至 256 欄（從 0 數），兩側的省略號代表其他像素。後面只在小圖上繼續運算，邊緣補 0。</p>
+   <div class="equation" id="fullRed"></div>
+   <p>你可以按「下一式」逐式走，或展開整個區塊核對。圖上的橘色框會跟著你移動。</p>
+  </section>
+  <section id="a-input" data-name="五幀 · 加上背景差">
+   <h2>五幀版｜先把沒動的背景認出來</h2>
+   <p>跟著陽明交大 Chang、Wang、Huang 的 <a href="#ref-a">ICIP 2026 論文與全寬重現版</a>走。假設攝影機固定，把整段回合裡同一個位置的顏色取中位數，就有一張很少看到球的背景圖。這裡直接給定這張背景。</p>
+   <p>把每一幀的 R、G、B 跟背景分別相減、取絕對值再加起來。第三幀的 (3, 3) 就是 68 + 51 + 68 = <b>187</b>。重現程式把總和轉成 uint8，例子刻意讓差值不超過 255。把它接成第四個通道，四個數一起除以 255。</p>
+   <div class="formula">[1,20,288,512] → [1,5,4,288,512]<br>20 = 5 幀 × (RGB 三色 + 背景差)</div>
+  </section>
+  <section id="a-motion" data-name="五幀 · 相鄰幀差">
+   <h2>一條白線和一顆球，哪個真的動了？</h2>
+   <p>先走運動分支。這份程式連背景差也算進去，四個通道取平均。底下算同一個位置，第一列是五幀的強度，第二列是四次變化量。</p>
+   <div class="formula">X [1×5] = [0.3, 0.3, 2/3, 0.3, 0.3]<br>|ΔX| [1×4] = [0, 11/30, 11/30, 0]<br>D [1×1] = [(0 + 11/30 + 11/30 + 0) ÷ 4] = [11/60] ≈ [0.183333]</div>
+   <p>白線的 D 是 0。球的舊位置和新位置都會亮起來。取絕對值後，光看 D 已經分不清球是進來還是離開。</p>
+  </section>
+  <section id="a-gate" data-name="五幀 · Motion Prompt">
+   <h2>球在動，球拍也在動，該信多少？</h2>
+   <p>先用 3×3 平均池化讀周圍，再用卷積 G 和 Sigmoid 算一個介於 0 和 1 的開關 g。溫度 τ 限在 0.25 到 4，調高時開關會靠近一半。另一條路直接用卷積 T 處理 D，保留局部細節。</p>
+   <div class="formula">g = σ(G(AvgPool(D)) ÷ τ)<br>F = (1 − g) ⊙ D + g ⊙ T(D)<br>M = σ(αF + β)　[1,1,288,512]</div>
+   <p>g 接近 0 就多留原始差分，接近 1 就多用處理後的結果。M 是「這裡有動靜」的提示。即使 D 是 0，鄰居、偏置和 Sigmoid 也可能讓 M 大於 0。</p>
+   <div id="motion"></div>
+  </section>
+  <section id="a-r21" data-name="五幀 · R(2+1)D">
+   <h2>先看一幀裡的形狀，再看前後幀</h2>
+   <p>回到同一份輸入，走視覺分支。將時間軸換到通道後面。第一個卷積只看同一幀的 3×3 小區域，第二個卷積才沿時間讀前、中、後三格。畫面邊緣和時間兩端缺的格子用 0 補。</p>
+   <div class="formula">[1,4,5,288,512] → Conv 1×3×3 → BN → SiLU<br>→ Conv 3×1×1 → BN → SiLU → [1,4,5,288,512]<br>把時間換回前面再攤平 → [1,20,288,512]</div>
+   <p>BN 在推論時使用固定的平均 μ 和變異數 v。它算 γ ⊙ (X − μ) ÷ √(v + ε) + β。SiLU 算 X ⊙ σ(X)，其中 σ(x) = 1 ÷ (1 + exp(−x))。順序不能對調。</p>
+  </section>
+  <section id="a-encoder" data-name="五幀 · 編碼與池化">
+   <h2>看近一點找白點，退遠一點看球路</h2>
+   <p>每層先做 3×3 卷積、BN 和 SiLU。Fused-MBConv 把通道擴大四倍，再用 1×1 投影縮回來。尺寸對得上就加回輸入，讓原來的訊號也能往下走。三個階段分別做 1、1、2 個這樣的 block。</p>
+   <p>每次 2×2 最大池化讓長寬各減半。把池化前的 x₁、x₂、x₃ 先留下來。待會放大時，還要用它們把球的位置找準。</p>
+   <div class="formula">x₁ [1,128,288,512] → x₂ [1,128,144,256]<br>→ x₃ [1,128,72,128] → 池化 [1,128,36,64]</div>
+  </section>
+  <section id="a-bottle" data-name="五幀 · 瓶頸">
+   <h2>最小的圖，能看多大的範圍？</h2>
+   <p>現在一格已整合前面許多格的資訊。通道增到 256，再通過兩個 Fused-MBConv。真實的瓶頸是 [1,256,36,64]，手算球場只剩 1×1。只把這個數放大，沒辦法分清球在左上還是右下。輪到剛才留下的三張圖了。</p>
+  </section>
+  <section id="a-decode1" data-name="五幀 · SCG 第一層">
+   <h2>把運動提示跟畫面接起來</h2>
+   <p>最近鄰上採樣把一格複製成四格，再接上 x₃。先用卷積整合，接著 MBConv 用 1×1 擴張、逐通道 3×3 卷積、1×1 投影和殘差處理。這裡改用逐通道卷積，每張圖先自己看鄰居。</p>
+   <p>接著是 SCG 的兩個問題。<strong>看哪個通道？</strong>把視覺圖 V 和運動圖 M₁ 各自整張取平均，接成 129 個數，經兩次線性投影和 ReLU、Sigmoid 得到 128 個權重。<strong>看哪個位置？</strong>把 V 每格的通道取平均，再做 3×3 卷積與 Sigmoid。</p>
+   <div class="formula">M₁ = MaxPool₄(M)　[1,1,72,128]<br>g꜀ = σ(MLP([GAP(V), GAP(M₁)]))　[1,128,1,1]<br>gₛ = σ(Conv(mean<sub>C</sub>(V)))　[1,1,72,128]<br>V′ = V + Pointwise(Depthwise(V ⊙ gₛ ⊙ g꜀))</div>
+   <p class="note">對照論文式 (7)，印刷版寫 gₛ = σ(Conv(M₁))。這裡依<a href="#ref-a">重現程式的說明</a>，空間閘門吃 V 的通道平均，運動圖進入通道閘門。兩個版本的輸入不能混用。</p>
+  </section>
+  <section id="a-decode2" data-name="五幀 · SCG 第二層">
+   <h2>再放大一次，球跟白線開始分開</h2>
+   <p>把剛才的結果放大兩倍接上 x₂，拼出 [1,256,144,256]。這次 M₂ 改用原運動圖做 2×2 最大池化。重新算兩個閘門，看看分辨率提高後，權重怎麼分配。</p>
+  </section>
+  <section id="a-decode3" data-name="五幀 · SCG 第三層">
+   <h2>回到每一個像素</h2>
+   <p>最後接上保留最多細節的 x₁，拼出 [1,256,288,512]。M₃ 直接使用 M。通過 MBConv 和第三次 SCG 後，畫面上每個位置都有 128 個特徵。這時還沒決定球在哪裡。</p>
+  </section>
+  <section id="a-head" data-name="五幀 · 五張熱圖">
+   <h2>每格打五個分數</h2>
+   <p>一個 1×1 卷積把每格的 128 個特徵投影成五個原始分數，也叫 logits。各自套 Sigmoid，一次得到五張熱圖 [1,5,288,512]。每幀都可能有球，所以五個分數不用加起來等於 1。推論時只走這個主輸出。</p>
+   <div id="heatA"></div>
+  </section>
+  <section id="b-input" data-name="三幀 · RGB 與亮度">
+   <h2>三幀版｜先問球從哪裡來</h2>
+   <p>換成 <a href="#ref-b">Tang 等人的 TrackNetV5</a>。拿剛才第 2、3、4 幀當作前、中、後三幀。下方三幀版算式會從第 1 幀重新編號，所以它的「第 2 幀」就是整段球路的第三幀。</p>
+   <p>把三張彩圖的 9 個通道都保留。另取一份 RGB 算亮度，綠色的比重比較高。現在同一格的數字會跟五幀版不同，因為這裡沒有把背景差一起平均。</p>
+   <div class="formula">[1,9,288,512] → 3 × [1,1,288,512]<br>Y = 0.299R + 0.587G + 0.114B　（RGB 已除以 255）</div>
+   <p>把一幀的 288 × 512 = 147456 個像素排成 147456 列。下面節選 (254, 143)、(255, 143)、(256, 143) 三個相鄰像素。中間那列就對應到手算圖的第 28 列。每列的 RGB 都參與乘法。</p>
+   <div class="equation" id="fullRGB"></div>
+  </section>
+  <section id="b-mdd" data-name="三幀 · MDD 亮暗拆分">
+   <h2>一格變暗，另一格變亮</h2>
+   <p>球比背景亮。它離開時，舊位置會變暗，抵達時，新位置會變亮。若只留下差值大小，就分不清這兩件事。MDD 把每次差分分成正負兩張圖。兩段時間一共四張。這些是判斷方向的線索，還不能直接讀出速度。</p>
+   <div class="formula">Δ = Y後 − Y前<br>P⁺ = max(Δ, 0)　　P⁻ = max(−Δ, 0)<br>A(P) = σ(k · (|P| − m))<br>k = 5 ÷ (0.45 |tanh(a)| + 10⁻⁶)，m = 0.6 tanh(b)</div>
+   <p>用 SDK 的初值 a = 0.2、b = 0.15 練習。在 (3, 3)，亮度先增加約 0.22753，再減少一樣多。看看第一對和第二對的顏色如何互換。零差分經過 Sigmoid 還有約 0.0065。</p>
+   <div id="polarity"></div>
+  </section>
+  <section id="b-encoder" data-name="三幀 · U-Net 編碼">
+   <h2>把運動圖插回彩圖之間</h2>
+   <p>排列順序是「前幀、前到中的亮暗圖、中幀、中到後的亮暗圖、後幀」，共 3 + 2 + 3 + 2 + 3 = 13 個通道。這樣第一層卷積就能同時看到白點長什麼樣、附近剛才發生了什麼。</p>
+   <p>跟著 SDK 的 V2 主幹做 2、2、3、3 次卷積，每次都依序做 Conv → ReLU → BN。前三組後面各接一次最大池化，池化前各留一份給解碼器。</p>
+   <div class="formula">[1,13,288,512] → [1,64,288,512]<br>→ [1,128,144,256] → [1,256,72,128]<br>→ [1,512,36,64]</div>
+  </section>
+  <section id="b-decoder" data-name="三幀 · U-Net 解碼">
+   <h2>放大時，鄰居也有一票</h2>
+   <p>五幀版直接複製鄰近的值。這裡用雙線性插值，對齊四個角，在橫向和縱向都按距離加權。放大兩倍後，和編碼器留下來的同尺寸特徵拼接。三次拼接分別得到 768、384、192 個通道，再各做 3、2、2 次卷積。</p>
+   <div class="formula">[1,256,72,128] → [1,128,144,256]<br>→ [1,64,288,512]</div>
+  </section>
+  <section id="b-draft" data-name="三幀 · 熱圖草稿">
+   <h2>先猜一次，留下可以修改的草稿</h2>
+   <p>1×1 卷積把 64 個特徵壓成三個 logits。三幀裡的第一張沒有更早的參考，直接保留。第二、三張分別乘上「剛變亮」的注意力圖。兩張變暗圖已送進編碼器，在這裡不再乘一次。</p>
+   <div class="formula">Z′ = Concat(Z₁, Z₂ ⊙ A₁₂⁺, Z₃ ⊙ A₂₃⁺)<br>[1,3,288,512]</div>
+   <p>小心一個直覺陷阱。原始分數如果是負值，乘上接近 0 的權重，反而更接近 0。此時換算成機率會靠近 0.5，背景也可能差一點就過關。接下來讓三張草稿一起找出該修的地方。</p>
+  </section>
+  <section id="b-patch" data-name="三幀 · Patch 與位置">
+   <h2>把三張草稿排成一串小紙條</h2>
+   <p>每張切成不重疊的 16×16 小塊。每塊經卷積投影成 256 個數，這一整列叫一個 token。小塊先加上「在畫面哪裡」的向量，再加「在哪一幀」的向量。就算兩格看起來一樣，模型也有辦法分開它們。</p>
+   <div class="formula">288 ÷ 16 = 18，512 ÷ 16 = 32<br>每幀 18 × 32 = 576 塊，三幀 3 × 576 = 1728 塊<br>[1,256,18,32] → [1,576,256] → [1,1728,256]</div>
+   <p>手算圖用 4×4 小塊。每幀 4 塊，三幀合計 12 列，每列 4 個數。你可以把第 5 至 8 列圈起來，它們就是中間那一幀。</p>
+   <p class="note">論文圖 7 畫的是 128 維，正文 §3.3.2 提到空間與時間分開做注意力。<a href="#ref-b">官方 SDK</a> 用 256 維，分開加位置向量後，讓三幀一起做注意力。下面按 SDK 的次序算。</p>
+  </section>
+  <section id="b-attn1" data-name="三幀 · Transformer 1">
+   <h2>第一層｜哪一塊值得參考？</h2>
+   <p>把同一組輸入各投影一次。Q 是你想找的線索，K 是每個位置拿來比對的線索，V 是實際帶回的內容。分成兩頭，讓兩組權重各自尋找關聯。推論時關掉 Dropout，也不遮住下一幀。</p>
+   <div class="formula">每頭 Q、K、V [1,1728,128]<br>S = Q · Kᵀ ÷ √128　[1,1728,1728]<br>P = Softmax(S)，O = P · V　[1,1728,128]</div>
+   <p>Softmax 對每橫列先減掉最大值、取指數，再除以這一列的指數和。手算每頭只有兩欄，所以除以 √2。兩頭合起來做投影，加回原輸入，再做 LayerNorm。這次對每列自己的數字算平均、變異數，ε = 10⁻⁵。</p>
+   <p>最後把每一列送到前饋網路 FFN。先從 256 維展成 1024，經過 ReLU，再投影回 256。加上殘差後再做一次 LayerNorm，才把結果交給第二層。</p>
+  </section>
+  <section id="b-attn2" data-name="三幀 · Transformer 2">
+   <h2>第二層｜換一組權重重新比對</h2>
+   <p>第一層已把別幀的線索帶回來。從下方第一式看 X，它就是上一層最後一式的輸出。新一層有自己的投影權重。再看看兩頭的 P，注意力會不會集中在相同位置？</p>
+  </section>
+  <section id="b-attn3" data-name="三幀 · Transformer 3">
+   <h2>第三層｜同一格也能參考不同位置</h2>
+   <p>球會跑，不會一直待在同一格。看第 5 列查詢和全部 12 欄的分數，前四欄來自前幀，最後四欄來自後幀。每個注意力頭都能越過時間和位置去取資料。</p>
+  </section>
+  <section id="b-attn4" data-name="三幀 · Transformer 4">
+   <h2>第四層｜把線索交回原來的小塊</h2>
+   <p>四層都保持 1728 個位置。內容變了，順序還在。最後輸出的每一列都能放回原來那一幀、那一格。這一步還沒有產生最終機率。</p>
+  </section>
+  <section id="b-head" data-name="三幀 · R-STR 殘差修正">
+   <h2>讓草稿加上修正量</h2>
+   <p>將序列拆回三幀，每幀整理成 18×32。用 1×1 卷積為每個位置準備 256 個修正值。PixelShuffle(16) 把這 256 個通道排回 16×16 的空間。這裡只搬數字，沒有再學一組插值權重。</p>
+   <div class="formula">[1,256,18,32] → [1,1,288,512]　每幀各做一次<br>H = σ(Z′ + Δ)　[1,3,288,512]</div>
+   <p>實際走到這裡才做最終 Sigmoid。下面額外把草稿也換算成機率，讓你看懂變化。盯著後幀的 (3, 3)，球已經離開，草稿卻還靠近門檻。這組教學權重把它往下修。</p>
+   <div id="heatB"></div>
+  </section>
+  <section id="result" data-name="從熱圖讀出球心">
+   <h2>兩張遮罩一樣，球心怎麼差了一格？</h2>
+   <p>神經網路的前向傳播到熱圖就結束了。要在影片上畫一個點，還得選一套讀法。試著對照整段球路的第三幀，兩套都留下同一塊 2×2 的亮區。</p>
+   <div id="track"></div>
+   <p><strong>五幀版</strong>取機率大於 0.5 的區域，找外接矩形面積最大的那一塊。左上點是 (3, 3)，寬和高都是 2。中心用 (⌊3 + 2/2⌋, ⌊3 + 2/2⌋)，得到 <b>(4, 4)</b>。</p>
+   <p><strong>三幀版</strong>先把機率乘 255、捨去小數，留下至少 128 的格子。找面積最大的外輪廓，算它的質心。四個格子的中心連起來，質心是 (3.5, 3.5)，捨去小數得到 <b>(3, 3)</b>。這一格的落差來自座標算法。</p>
+   <p>若沒有亮區，就記為沒找到球。只剩一個亮點時，三幀版的輪廓面積是 0，也算沒找到。以下座標都在 8×8 教學圖內。真實 512×288 熱圖要疊回 1280×720 轉播時，兩軸還要乘 2.5。</p>
+  </section>
+  <section id="compare" data-name="兩版比較與來源">
+   <h2>回看第三幀，兩套模型用了哪些線索？</h2>
+   <div class="table-wrap"><table>
+    <thead><tr><th>追球時的問題</th><th><a href="#a-input">Chang · 五幀</a></th><th><a href="#b-input">Tang · 三幀</a></th></tr></thead>
+    <tbody>
+     <tr><th>看到什麼？</th><td>5 幀 RGB 加背景差，20 通道</td><td>3 幀 RGB 加兩對亮暗圖，13 通道</td></tr>
+     <tr><th>球動了嗎？</th><td>平均絕對差表示動了多少，另用時間卷積讀順序</td><td>分開記錄變亮、變暗，保留前後方向的線索</td></tr>
+     <tr><th>在哪裡融合？</th><td>解碼時在三個尺度反覆調整視覺特徵</td><td>輸入穿插運動圖，草稿加閘門，再用注意力修正</td></tr>
+     <tr><th>要留意什麼？</th><td>要準備中位背景。鏡頭移動也能讓整片背景出現差分</td><td>亮暗會受光線影響。每頭要比對 1728 × 1728 對位置</td></tr>
+     <tr><th>怎麼選中心？</th><td>最大外接矩形的中心</td><td>最大外輪廓的質心</td></tr>
+    </tbody>
+   </table></div>
+   <div id="contrast"></div>
+   <p>現在把第三幀單獨拿出來。你會先看它跟背景差多少，還是回頭看哪裡剛變暗？要查前者，從<a href="#a-gate">運動提示</a>走到<a href="#a-decode1">第一個 SCG</a>。要查後者，從<a href="#b-mdd">正負差分</a>一路跟到<a href="#b-head">殘差修正</a>。</p>
+   <p>這段示範只用來核對兩套算法。權重和球路都由教學例子設定，沒有在真實賽事上評分。兩篇論文的資料切分和評估條件也不同，不能單看它們各自報的 F1 就選出贏家。</p>
+   <h3>回到原文核對</h3>
+   <p id="ref-a"><b>Chang、Wang、Huang，ICIP 2026</b><br><a href="https://people.cs.nycu.edu.tw/~yushuen/data/TracknetV5_26.pdf">TrackNetV5: Robust Shuttlecock Tracking via Motion Prompts and Spatiotemporal Attentive Fusion</a>，§3.1–3.4、圖 1–4、§4.1。<br>
+   <a href="https://github.com/gino6178/TrackNetV5/blob/9116161772183e841bd1b51d6747c70f269b8b1c/dataset.py#L606-L645">背景差分</a> · <a href="https://github.com/gino6178/TrackNetV5/blob/9116161772183e841bd1b51d6747c70f269b8b1c/models/tracknetv5.py">全寬重現程式</a> · <a href="https://github.com/gino6178/TrackNetV5/blob/9116161772183e841bd1b51d6747c70f269b8b1c/index.html#L178-L188">公式 (7) 差異</a> · <a href="https://github.com/gino6178/TrackNetV5/blob/9116161772183e841bd1b51d6747c70f269b8b1c/test.py#L52-L167">外接矩形中心</a>。公開重現版提供重新訓練的權重。</p>
+   <p id="ref-b"><b>Tang 等人，arXiv 2512.02789 v4</b><br><a href="https://arxiv.org/html/2512.02789v4">TrackNetV5: Residual-Driven Spatio-Temporal Refinement and Motion Direction Decoupling for Fast Object Tracking</a>，§3–4、圖 3–7。<br>
+   <a href="https://github.com/thaonan/TrackNetV5-SDK/blob/779d78f487b63cd76076f8deab27f42dcd4d8930/models_factory/basic/mdd.py#L10-L56">MDD</a> · <a href="https://github.com/thaonan/TrackNetV5-SDK/blob/779d78f487b63cd76076f8deab27f42dcd4d8930/models_factory/heads/r_strhead.py">R-STR</a> · <a href="https://github.com/thaonan/TrackNetV5-SDK/blob/779d78f487b63cd76076f8deab27f42dcd4d8930/core/detector.py">熱圖與質心</a>。<a href="https://github.com/thaonan/TrackNetV5-SDK#core-specifications">官方 SDK</a> 未公開訓練權重。</p>
+   <footer><a href="#story">回到第一球</a><a href="../../">AI Notes 首頁</a></footer>
+  </section>
+ </main>
+</div>
+</body>
+</html>

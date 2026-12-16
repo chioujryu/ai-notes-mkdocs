@@ -143,6 +143,7 @@ nav:
           - Tasks:
               - OCR / Document AI: vision/tasks/ocr-docai.md
               - Video Understanding: vision/tasks/video-understanding.md
+              - TrackNetv5: vision/tasks/tracknetv5.html
 
       - Audio:
           - Overview: audio/README.md
