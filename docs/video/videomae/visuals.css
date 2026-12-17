@@ -35,10 +35,15 @@ figure.vm-fig {
   aspect-ratio: 1;
   display: block;
   width: 100%;
-  background: #1b3247 url("./frames.png") var(--vm-x) var(--vm-y) / 400% 400% no-repeat;
+  background: #1b3247 url("./frames.webp") var(--vm-x) var(--vm-y) / 400% 400% no-repeat;
 }
-.vm-restored { background-image: url("./restored.png") }
-.vm-error { background-image: url("./error.png") }
+.vm-restored { background-image: var(--restored, none) }
+.vm-error { background-image: var(--error, none) }
+.vm-player[aria-busy=true] .vm-panels { position:relative }
+.vm-player[aria-busy=true] .vm-panels::after {
+  content:'正在載入畫面…'; position:absolute; top:50%; justify-self:center;
+  padding:5px 12px; color:var(--vm-ink); background:#fff; font-size:.9rem
+}
 .vm-controls, .vm-legend, .vm-play {
   display: flex;
   align-items: center;

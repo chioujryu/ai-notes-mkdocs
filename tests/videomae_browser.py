@@ -182,6 +182,8 @@ def exercise(page, base, device, screens):
     expect(page.locator("h1")).to_contain_text("VideoMAE")
     assert page.locator("#jump option").evaluate_all("xs => xs.map(s => s.value)") == STEPS
     check_step(page, "story")
+    expect(page.locator("#film figure")).to_have_attribute("aria-busy","false", timeout=90000)
+    assert not any(p.endswith(("/error.webp","/restored.webp")) for p in responses), "Results loaded before reaching the chapter"
     expect(page.locator("#back")).to_be_disabled()
     expect(page.locator("#digits")).to_have_value("4")
     if device != "desktop":
@@ -220,6 +222,7 @@ def exercise(page, base, device, screens):
         elif step in ("tube", "mask", "join", "transfer"):
             snapshot(step)
         elif step == "loss":
+            expect(page.locator("#results figure")).to_have_attribute("aria-busy","false", timeout=90000)
             mse = json.loads((ROOT / "data/meta.json").read_text(encoding="utf8"))["mse"]
             for digits in (4, 8, 4):
                 page.locator("#digits").select_option(str(digits))

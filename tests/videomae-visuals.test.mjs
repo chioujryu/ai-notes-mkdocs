@@ -32,7 +32,7 @@ test('同一對時空塊對照樣本 6、7 的真實畫面，直到遮罩輸出�
   const {cube, order} = illustrations(meta);
   assert.match(cube, /樣本 6/);
   assert.match(cube, /樣本 7/);
-  assert.equal(cube.match(/<image href="\.\/frames.png"/g).length, 6);
+  assert.equal(cube.match(/<image href="\.\/frames\.webp"/g).length, 6);
   assert.match(cube, /viewBox="528 320 16 16"/); // (6, 5) of frame 6
   assert.match(cube, /viewBox="768 320 16 16"/); // (6, 6) of frame 7
   for (const index of [677, 678, 70, 767, 607]) assert.match(order, new RegExp('>' + index + '<'));

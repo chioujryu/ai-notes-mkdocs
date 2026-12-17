@@ -60,5 +60,9 @@ def position(width):
 def sprite(name, rgb):
     grid = rgb.reshape(4, 4, 224, 224, 3).transpose(0, 2, 1, 3, 4).reshape(896, 896, 3)
     SITE.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(SITE / name), cv2.cvtColor(grid, cv2.COLOR_RGB2BGR)):
+    # OpenCV uses lossless WebP when quality > 100. Check all RGB values.
+    bgr = cv2.cvtColor(grid, cv2.COLOR_RGB2BGR)
+    path = str(SITE / (name+'.webp'))
+    if not cv2.imwrite(path, bgr, [cv2.IMWRITE_WEBP_QUALITY, 101]):
         raise OSError(name)
+    np.testing.assert_array_equal(cv2.imread(path), bgr)

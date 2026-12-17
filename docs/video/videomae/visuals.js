@@ -42,7 +42,7 @@ function tubelets() {
     const sy = Math.floor(frame / 4) * 224 + (zoom ? 16 * 6 : 0);
     const span = zoom ? 16 : 224;
     return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${sx} ${sy} ${span} ${span}" overflow="hidden">
-      <image href="./frames.png" width="896" height="896" style="image-rendering:${zoom ? 'pixelated' : 'auto'}"/>
+      <image href="./frames.webp" width="896" height="896" style="image-rendering:${zoom ? 'pixelated' : 'auto'}"/>
     </svg>`;
   }
   const shots = series(2, i => `<g transform="translate(${i * 170},0)">
@@ -159,7 +159,7 @@ function player(meta, results) {
   const caption = results ?
     `重建圖保留原本可見的 20 格。其餘位置借用步驟 11 計算答案時的均值與標準差，把預測轉回 RGB 供看圖。模型預測時拿不到這些統計量。誤差圖按每個像素的三個標準化色彩值計算平均平方誤差，暗紫接近 0，亮黃是 ${meta.errorMax} 以上，黑色是未計分的可見區。` :
     '先看樣本 6，球同時落在兩個框裡。右圖保留左邊綠框的畫面，遮住右邊橘框。按播放或點縮圖，看看球離開這兩格之後，模型還能看到什麼。';
-  return `<figure class="vm-fig vm-player" data-frame="6" style="${framePosition(6)}">
+  return `<figure class="vm-fig vm-player" data-frame="6" aria-busy="true" style="${framePosition(6)}">
     <div class="vm-panels${results ? ' vm-quad' : ''}">${panels.map(([label, type, overlay = '']) =>
       `<div><strong>${label}</strong><div class="vm-tile vm-${type}" role="img" aria-label="投籃影片的${label}">${overlay}</div></div>`
     ).join('')}</div>
@@ -226,11 +226,46 @@ function wirePlayer(figure, {frames, fps}) {
   show(6);
 }
 
+// The reconstruction and heat map are only needed near the end of the lesson.
+async function preparePlayer(figure, meta) {
+  const results = figure.parentElement.id === 'results';
+  const controls = figure.querySelectorAll('button,input');
+  controls.forEach(el => el.disabled = true);
+  try {
+    const names = results ? ['frames','restored','error'] : ['frames'];
+    await Promise.all(names.map(async name => {
+      const image = new Image();
+      image.src = './'+name+'.webp';
+      await image.decode();
+      if (name !== 'frames') figure.parentElement.style.setProperty('--'+name, 'url("'+image.src+'")');
+    }));
+    wirePlayer(figure, meta);
+    controls.forEach(el => el.disabled = false);
+    figure.setAttribute('aria-busy','false');
+  } catch {
+    figure.removeAttribute('aria-busy');
+    const retry = document.createElement('button');
+    retry.textContent = '畫面載入失敗，點此重試';
+    retry.onclick = () => {
+      retry.remove();
+      figure.setAttribute('aria-busy','true');
+      preparePlayer(figure, meta);
+    };
+    figure.prepend(retry);
+  }
+}
+
 export function mountVisuals(meta) {
+  const observer = new IntersectionObserver(entries=>{
+    for (const entry of entries) if (entry.isIntersecting) {
+      observer.unobserve(entry.target);
+      preparePlayer(entry.target, meta);
+    }
+  }, {rootMargin:'750px 0px'});
   for (const [name, html] of Object.entries(illustrations(meta))) {
     const element = document.getElementById(name);
     element.innerHTML = html;
     const player = element.querySelector('.vm-player');
-    if (player) wirePlayer(player, meta);
+    if (player) observer.observe(player);
   }
 }

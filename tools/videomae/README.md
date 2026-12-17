@@ -28,7 +28,7 @@ node --test (Get-ChildItem tests -Filter 'videomae*.test.mjs').FullName
 
 - 讀取樣本 6 的 (y,x) = (104,95) 和 (104,96)。左邊是可見 token 677，Encoder 列號 70。右邊是遮罩 token 678，Decoder 列號 767，重建輸出列號 607、欄號 384 到 386。
 - 將 Conv3D 的核按時間、高、寬、顏色重排後做矩陣乘法。每個 [Transformer Block](https://github.com/MCG-NJU/VideoMAE/blob/main/modeling_finetune.py) 分解為 14 個步驟。關閉 Dropout 和 DropPath，無梯度。兩個注意力查詢分別取第 0 頭的 70 與 767 列，依原始位置放回 8 張 14×14 網格。
-- 各章 JSON 的矩陣保留 `shape` 與固定前導軸索引 `at`，`rows`、`cols` 指明二維切片的座標，`v` 存該視窗實值。數值格式化和省略符號只在前端處理。三張 4×4 PNG 依時間由左向右排列。只在顯示重建圖時使用原區塊各色的均值和標準差，已知像素原樣放回。誤差圖以標準化的 RGB 平方差平均著色，色階上限為 2。
+- 各章 JSON 的矩陣保留 `shape` 與固定前導軸索引 `at`，`rows`、`cols` 指明二維切片的座標，`v` 存該視窗實值。數值格式化和省略符號只在前端處理。三張 4×4 無損 WebP 依時間由左向右排列，寫入後逐像素核對。重建圖借用計算目標時的均值和標準差把預測換回 RGB，已知像素原樣放回。誤差圖以標準化的 RGB 平方差平均著色，色階上限為 2。
 - [目標標準化](https://github.com/MCG-NJU/VideoMAE/blob/main/engine_for_pretraining.py)用樣本標準差加 1e-6。右側像素預測約為 [0.19536626, −0.57068402, −1.02744174]，單點 MSE 約 0.14125262，2,162,688 個值的整體 MSE 約 0.51689553。不同 CPU、影片解碼器及浮點實作可能有末位差異。
 - 獨立參照採 Conv3D、融合注意力和 unfold，核對 16 層及最終輸出。僅反相第 678 塊後，所有預測仍完全相同，目標僅第 607 列改變，MSE 約為 0.51859760。
 

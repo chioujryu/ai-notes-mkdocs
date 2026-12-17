@@ -38,9 +38,9 @@ def main():
     heat = cv2.cvtColor(colors, cv2.COLOR_BGR2RGB).reshape(rgb.shape)
     heat[seen] = 0
     (SITE/'data').mkdir(parents=True,exist_ok=True)
-    sprite('frames.png',rgb)
-    sprite('restored.png',restored)
-    sprite('error.png',heat)
+    sprite('frames',rgb)
+    sprite('restored',restored)
+    sprite('error',heat)
     for name, chapter in result['chapters'].items():
         write(name,chapter)
     meta.update(errorMax=limit,mse=result['mse'].item(), pred=pred[0,607,384:387].tolist(),
