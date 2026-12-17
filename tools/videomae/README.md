@@ -21,8 +21,8 @@ curl.exe -fLsS --retry 4 -C - 'https://huggingface.co/MCG-NJU/videomae-base/reso
 ## 2. 前向傳播與顯示數值
 
 ```powershell
-.venv/vmae-cpu/Scripts/python.exe tools/videomae/generate.py
 .venv/vmae-cpu/Scripts/python.exe -m unittest discover -s tools/videomae -v
+.venv/vmae-cpu/Scripts/python.exe tools/videomae/generate.py
 node --test (Get-ChildItem tests -Filter 'videomae*.test.mjs').FullName
 ```
 

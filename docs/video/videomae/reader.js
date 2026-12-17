@@ -109,6 +109,7 @@ function render(book) {
   const group = groups.find(g=>g.op===book.op) || groups[0];
   book.op = group.op;
   if (book.picker) {
+    book.picker.disabled = false;
     book.picker.value = book.op;
     book.prev.disabled = group===groups[0];
     book.next.disabled = group===groups.at(-1);
@@ -140,6 +141,10 @@ async function fetchBook(book) {
   preservePosition(book,()=>{
     book.area.setAttribute('aria-busy','true');
     book.data = null;
+    if (book.picker) {
+      book.picker.disabled = true;
+      book.next.disabled = book.prev.disabled = true;
+    }
     book.panel.innerHTML = '<p role="status">正在載入這一段的矩陣…</p>';
   });
   try {
@@ -262,7 +267,8 @@ async function start() {
     queued = true;
     requestAnimationFrame(()=>{
       queued = false;
-      const top = Math.min(innerHeight*.4, 230);
+      const margin = parseFloat(getComputedStyle(active).scrollMarginTop);
+      const top = Math.max(margin+2, Math.min(innerHeight*.4, 230));
       const visible = steps.findLast(s=>s.getBoundingClientRect().top<=top) || steps[0];
       if (active!==visible) sync(visible);
     });

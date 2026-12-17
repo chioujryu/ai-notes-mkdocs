@@ -36,8 +36,13 @@ def embed(rgb, w, b):
     b.chapter('tube',[677,678])
     group('fold','把兩幀的同一塊排在一起', '先切時間，再切高和寬。每個像素的三個顏色排在一起，接著向右、向下，最後才進第二幀。')
     rows = cube_rows(x)
-    eq(mat('X',x,[104],[95,96],at=[0,0,6]),'切塊 →',mat('第 678 塊',rows[0,678].reshape(2,16,16,3),[0,1],at=[0,8]))
-    eq(mat('兩塊的像素',rows[0,677:679].reshape(2,512,3),[128,143],at=[0]),'全部展平 →',b.x('P',rows,BOTH))
+    cubes = rows.reshape(1,1568,2,16,16,3)
+    points = rows.reshape(1,1568,512,3)
+    eq(mat('X',x,[104],[95,96],at=[0,0,6]),'切塊 →',mat('時空塊',cubes,[0,1],at=[0,678,0,8]))
+    for token, row in [(677,143),(678,128)]:
+        eq(mat('時空塊',cubes,[0,15],at=[0,token,0,8]),'合併塊內時、高、寬 →',
+           mat('像素',points,[row],at=[0,token]))
+    eq(mat('像素',points,[128],at=[0,678]),'合併像素與顏色 →',b.x('P',rows,BOTH))
     b.chapter('project',[677,678])
     key = 'videomae.embeddings.patch_embeddings.projection.'
     kernel, bias = w[key+'weight'], w[key+'bias']

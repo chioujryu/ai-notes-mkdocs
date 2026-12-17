@@ -157,7 +157,7 @@ function player(meta, results) {
   ];
   const panels = results ? [...inputs, ['重建畫面', 'restored'], ['逐像素誤差', 'error']] : inputs;
   const caption = results ?
-    `重建圖保留原本可見的 20 格。其餘位置借用原始區塊的均值與標準差，把模型預測轉回 RGB。這些統計量只用來畫圖。誤差圖按每個像素的三個標準化色彩值計算平均平方誤差，暗紫接近 0，亮黃是 ${meta.errorMax} 以上，黑色是未計分的可見區。` :
+    `重建圖保留原本可見的 20 格。其餘位置借用步驟 11 計算答案時的均值與標準差，把預測轉回 RGB 供看圖。模型預測時拿不到這些統計量。誤差圖按每個像素的三個標準化色彩值計算平均平方誤差，暗紫接近 0，亮黃是 ${meta.errorMax} 以上，黑色是未計分的可見區。` :
     '先看樣本 6，球同時落在兩個框裡。右圖保留左邊綠框的畫面，遮住右邊橘框。按播放或點縮圖，看看球離開這兩格之後，模型還能看到什麼。';
   return `<figure class="vm-fig vm-player" data-frame="6" style="${framePosition(6)}">
     <div class="vm-panels${results ? ' vm-quad' : ''}">${panels.map(([label, type, overlay = '']) =>

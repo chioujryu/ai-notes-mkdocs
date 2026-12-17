@@ -45,3 +45,25 @@ test('Every displayed numerical window has valid coordinates, shape and values',
     }
   }
 });
+
+test('The worked example follows the right-hand query to the visible left-hand key', () => {
+  const first = JSON.parse(read(page+'data/decoder1.json'));
+  const fourth = JSON.parse(read(page+'data/decoder4.json'));
+  const weight = Math.exp(7.16681004-10.00577736)/2.70281649;
+  assert.ok(Math.abs(weight-first.heat[3][6][5])<1e-7);
+  assert.ok(fourth.heat[3][6][5]>.99998);
+  const html = read(page+'index.html');
+  assert.ok(html.includes(first.heat[3][6][5].toFixed(8)));
+  assert.ok(html.includes(fourth.heat[3][6][5].toFixed(8)));
+});
+
+test('Reordering the tubelets preserves the complete video and the selected ball pixel', () => {
+  const {lines} = JSON.parse(read(page+'data/tube.json')).groups[0];
+  for (const line of lines) {
+    const size = x => x.shape.reduce((n,d)=>n*d,1);
+    assert.equal(size(line[0]), size(line.at(-1)));
+  }
+  const pixels = lines.at(-1)[0];
+  assert.deepEqual(pixels.at,[0,678]);
+  assert.ok(Math.abs(pixels.v[pixels.rows.indexOf(128)][0]-(87/255-.485)/.229)<1e-6);
+});

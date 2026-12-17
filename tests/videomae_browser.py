@@ -248,6 +248,27 @@ def exercise(page, base, device, screens):
     check_step(page, "head")
     page.keyboard.press("Alt+ArrowLeft")
     check_step(page, "decoder")
+    if device == "mobile":
+        page.set_viewport_size({"width": 640, "height": 360})
+        page.locator("#jump").select_option("bridge")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+        check_step(page, "bridge")
+    if device == "desktop":
+        # Hold the second layer in flight while the user navigates the operation menu.
+        request = "**/data/decoder2.json"
+        waiting = []
+        page.route(request, lambda route: waiting.append(route))
+        with page.expect_request(request):
+            page.locator("#decoder .layer").select_option("2")
+        try:
+            expect(page.locator("#decoder .op")).to_be_disabled(timeout=2000)
+            expect(page.locator("#decoder .pickers button").last).to_be_disabled(timeout=2000)
+        finally:
+            for route in waiting:
+                route.continue_()
+            page.unroute(request)
+        expect(page.locator("#decoder .op")).to_be_enabled(timeout=60000)
+        check_step(page, "decoder", "ln1")
     assert not errors, errors
 
 
