@@ -179,6 +179,7 @@ nav:
 
       - Video:
           - Overview: video/README.md
+          - VideoMAE: video/videomae/index.html
           - Generation:
               - Overview: video/generation/README.md
               - Sora: video/generation/sora.md

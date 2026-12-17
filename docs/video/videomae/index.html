@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VideoMAE｜把影片遮掉九成，AI 還能看懂動作嗎？ · AI Notes</title>
+<meta name="description" content="跟著真人投籃影片和 VideoMAE ViT-B 預訓練權重，從兩個 RGB 像素一路算過 Tube Masking、12 層 Encoder、4 層 Decoder 到重建 MSE。">
+<link rel="icon" href="../../assets/images/favicon.png">
+<link rel="canonical" href="https://chioujryu.github.io/ai-notes-mkdocs/video/videomae/">
+<link rel="stylesheet" href="lesson.css">
+<link rel="stylesheet" href="visuals.css">
+<script type="module" src="reader.js"></script>
+</head>
+<body>
+<a class="skip" href="#story">跳到筆記</a>
+<header>
+<nav aria-label="網站與數值顯示">
+<a class="home" href="../../"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M2 5l12 5 12-5v17l-12 5-12-5zm12 7v12l9-4V9z"/><circle fill="currentColor" cx="14" cy="4" r="3.6"/></svg>AI Notes</a>
+<a href="../">Video</a><span>VideoMAE</span>
+<label>小數 <select id="digits" aria-label="小數位數"><option value="4">4 位</option><option value="8">8 位</option></select></label>
+</nav>
+<div id="progress"></div>
+</header>
+<div class="layout">
+<aside aria-label="模型架構與步驟">
+<div class="pager">
+<button id="back" aria-label="上一步" title="上一步 Alt + ←"><svg viewBox="0 0 20 20"><path d="m13 4-6 6 6 6"/></svg></button>
+<select id="jump" aria-label="跳到章節"></select>
+<button id="next" aria-label="下一步" title="下一步 Alt + →"><svg viewBox="0 0 20 20"><path d="m7 4 6 6-6 6"/></svg></button>
+<button id="reveal" aria-expanded="false" aria-controls="drawing">看圖</button>
+</div>
+<div id="compact"></div>
+<div id="drawing">
+<div class="legend"><strong id="caption"></strong><button id="overview" hidden>看總圖</button></div>
+<div id="diagram"></div>
+<p>橘框標出目前步驟。點圖中的方塊可跳到算式。圖中省略批次軸 B = 1。</p>
+</div>
+</aside>
+<main>
+<noscript>開啟 JavaScript，就能播放投籃畫面、逐層看算式，並在架構圖上追蹤每一步。</noscript>
+<p id="status" role="status">正在載入投籃畫面與實算資料…</p>
+<section id="story" data-name="教練的難題">
+<h1>VideoMAE<span>把影片遮掉九成，AI 還能看懂動作嗎？</span></h1>
+<p class="lead">球隊存了好幾季的比賽影片。教練想教 AI 認出投籃，卻沒人有空把每一次運球、起跳、出手都標出來。能不能先拿這些沒標籤的影片，讓模型自己練習？</p>
+<div id="film"></div>
+<h2>先出一道很容易偷看的題目</h2>
+<p>把畫面停在樣本 6。籃球剛舉到臉前，現在把球的右半邊蓋起來，請模型補回去。假如前一幀幾乎一模一樣，模型只要把隔壁幀的顏色搬過來，就有機會拿到高分。它有沒有學會看動作？很難說。</p>
+<p>這正是影片和照片的差別。<a href="https://arxiv.org/abs/2111.06377">影像 MAE</a> 可以把一張照片切開、遮一部分，讓原圖當答案。影片多了時間，連著幾幀往往很像。這種<strong>時間上的重複</strong>讓遮掉更多格子成為可能，也讓模型更容易抄到答案。</p>
+<p>2022 年，<a href="https://arxiv.org/abs/2203.12602">VideoMAE 的作者</a>把遮罩沿時間拉長。同一個空間位置一路都遮住，前後幀的牆壁就沒那麼好抄了。球和人會移動，其他位置仍可能提供線索，所以這個方法能減少偷看的機會，無法完全杜絕。</p>
+<div id="contrast"></div>
+<h2>這次我們跟著一顆球算到底</h2>
+<p>用作者發布的 <strong>VideoMAE ViT-B</strong> 和上面這段實拍影片做一次前向傳播。編碼器只讀看得到的部分，解碼器猜其餘像素，最後拿原片對答案。<strong>這次的分數衡量補得多像。</strong>想知道這個人是不是在投籃，還要接上最後一節的分類器。</p>
+<div class="guide">
+<h3>看懂下面的算式</h3>
+<p>編號從 0 開始。橫著一列，直著一欄。方括號寫完整 shape，<code>[]</code> 表示單一數字。高維張量會先固定前面的軸，再標出最後兩軸取了哪些列與欄。</p>
+<p>「·」是矩陣相乘，「⊙」是對應位置相乘。省略號只縮短畫面，計算時每個元素都參與。每層都能切換，數字可看 4 或 8 位小數。用顯示值手算時，最後幾位可能有捨入差異。</p>
+<p>每一節都有一本算式簿。可依序往下算，或從架構圖直接跳到想看的步驟。鍵盤用 Alt + ← / → 換章。</p>
+</div>
+<a class="start" href="#input">從球面上相鄰的兩個像素開始 →</a>
+</section>
+
+<section id="input" data-name="影片取樣與 RGB">
+<h2>1. 先抓住球離手的兩秒</h2>
+<p>原片約每秒 29.97 幀。從第 61 幀開始，每次往後跳 4 幀，取 16 張。最後一張是 61 + 15 × 4 = 121，首尾相距 60 ÷ 29.97 ≈ 2.002 秒。</p>
+<p class="formula">61　65　69　73　77　81　<strong>85　89</strong>　93　97　101　105　109　113　117　121</p>
+<p>原圖寬 1,920、高 1,080。每張都從 x = 286 起取 1,080 欄，保留整個高度，再用面積平均縮到 224 × 224。固定裁框，才看得到選手相對球場移動。先完成這個固定取樣，再送進模型。</p>
+<p class="shape">[16,1080,1920,3] → [16,1080,1080,3] → [16,224,224,3] → [1,3,16,224,224]</p>
+<p>看樣本 6，也就是原片第 85 幀。y = 104 這一排，x = 95 的球面像素是 <strong>[83, 54, 54]</strong>，往右走一步變成 <strong>[87, 58, 60]</strong>。我們就跟著這兩點走。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼要做？</b> 相機輸出 0 到 255 的整數。沿用預訓練時的顏色尺度，第一層拿到的紅、綠、藍才和當初學到的權重對得上。</p>
+</section>
+
+<section id="tube" data-name="Tubelet 時空切塊">
+<h2>2. 把兩幀一起切，球怎麼動就留下來了</h2>
+<p>拿兩張相鄰的取樣畫面疊起來，切下同一位置的 16 × 16 小方塊。這疊小方塊叫 <strong>tubelet（時空區塊）</strong>。一塊有 2 × 16 × 16 = 512 個像素，乘上 RGB 三色，剛好 1,536 個數字。</p>
+<div id="cube"></div>
+<p class="shape">16 ÷ 2 = 8 組時間片　 ·　224 ÷ 16 = 14 格<br>8 × 14 × 14 = 1,568 塊　 ·　[1,1568,1536]</p>
+<p>依序走時間 t、格子列 h、格子欄 w，原始序號就是 <code>196t + 14h + w</code>。樣本 6、7 同屬 t = 3，y = 104 落在 h = 6。左右兩點剛好跨過格線。</p>
+<div class="pair"><p><strong>677　左邊可見</strong><br>3 × 196 + 6 × 14 + 5<br>塊內 (0,8,15)，紅色在欄 (8 × 16 + 15) × 3 = 429。</p><p><strong>678　右邊遮住</strong><br>3 × 196 + 6 × 14 + 6<br>塊內 (0,8,0)，紅色在欄 (8 × 16 + 0) × 3 = 384。</p></div>
+<div class="workbook"></div>
+<p class="why"><b>為什麼要做？</b> 光看一張圖，球可能正往上也可能正往下。把兩個時間點放在同一塊裡，下一步就能比較前後的像素變化。</p>
+</section>
+
+<section id="project" data-name="Conv3D 投影">
+<h2>3. 把一疊像素變成一列特徵</h2>
+<p>原版使用 3D 卷積，卷積核和步幅都是 (2,16,16)。它每次往前移動一整塊，兩塊之間沒有重疊。因此可以把卷積攤成一次矩陣乘法。每一塊共用同一組權重。</p>
+<p class="shape">P [1,1568,1536] · W [1536,768] + b [768] → E [1,1568,768]</p>
+<p>實際卷積核的軸是 [輸出, 顏色, 時間, 高, 寬]。下方先把它排成 [時間, 高, 寬, 顏色, 輸出]，再合併前四軸。這樣左邊球面的紅色就會對到 W 的第 429 列。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼要做？</b> 每一欄都可以學著對不同的顏色、邊緣或前後變化產生反應。這 768 個數合起來，就是代表一塊畫面的 token。</p>
+</section>
+
+<section id="pos" data-name="位置編碼">
+<h2>4. 告訴模型，這格出現在哪一刻、哪裡</h2>
+<p>把剛才的 1,568 列全部打亂，只靠顏色未必看得出哪顆球先出現。原版用展平後的序號 p 產生固定的正弦與餘弦位置表，再逐項加到特徵上。</p>
+<p class="formula">θ(p,i) = p ÷ 10000<sup>2i / D</sup><br>PE[p,2i] = sin θ　　PE[p,2i+1] = cos θ</p>
+<p>i 從 0 開始，Encoder 的 D = 768。前兩欄用同一個角度，下一對欄位換一個頻率。下面先算 p = 677、678，再把結果放回完整的位置表。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼要做？</b> 下一步會拿掉大部分位置。先把地址帶在身上，剩下的 token 才能分辨彼此原本隔了幾格、幾幀。</p>
+</section>
+
+<section id="mask" data-name="Tube Masking">
+<h2>5. 遮九成，怎麼剛好剩 160 格？</h2>
+<p>先畫一張 14 × 14 的遮罩。依照<a href="https://github.com/MCG-NJU/VideoMAE/blob/main/masking_generator.py">作者的取整方式</a>，每張先算 196 × 0.9 = 176.4，取整數部分得到 176。留下 20 格，再把同一張遮罩用在 8 組時間片上。</p>
+<p class="shape">遮住 176 × 8 = 1,408　 ·　保留 20 × 8 = 160<br>實際比例 1,408 ÷ 1,568 ≈ 89.80%</p>
+<p>固定種子 42 後，每張留下的空間序號是 <span id="sites"></span>。左格的空間序號 89 在清單中排第 10，右格 90 沒在裡面。每組都只取清單上的格子。</p>
+<p class="formula">677 → 3 × 20 + 10 = <strong>70</strong><br>678 → 3 × 176 + (90 − 11) = <strong>607</strong></p>
+<p>90 前面有 90 格，其中 11 格可見，因此先前遮住的有 79 格。注意，607 是待補清單的列號。編碼器完全收不到這一列。</p>
+<div class="workbook"></div>
+<p class="why"><b>省了多少計算？</b> 每個編碼器注意力頭的配對數從 1,568² = 2,458,624 降到 160² = 25,600。這一張分數表只剩約 1.04%，但投影和解碼器仍有各自的成本。</p>
+</section>
+
+<section id="encoder" data-name="Encoder × 12">
+<h2>6. 讓 160 格互相交換線索</h2>
+<p>現在只看左格 677。它剩下的角色是編碼器第 70 列。自己只看得到一小塊球皮，怎麼判斷那是籃球、球衣，還是牆上紅色的字？可以去找同一時間的手臂、前後時間片裡的球場，參考它們帶來的線索。</p>
+<p>每一層先用 <strong>Self-Attention</strong> 讓各位置互相讀取，再用 <strong>MLP</strong> 處理每一列自己的特徵。兩段都先做 LayerNorm，算完再加回原來的輸入。位置已經編好，這裡不加 CLS，也不限制只能看過去。</p>
+<p class="shape">[1,160,768] → 12 頭 × 64 欄<br>注意力 [1,12,160,160]　 ·　MLP 寬度 768 → 3072 → 768</p>
+<p>每個頭都做一次 (Q ÷ 8) · Kᵀ，逐列做 Softmax，再乘 V。把各頭的答案並排投影，和原輸入相加。接下來的 MLP 先把特徵展寬，中間用 <strong>GELU</strong> 調整每個數的通過量，再把寬度收回來。少了這個非線性步驟，兩次線性投影可以合併成一次。</p>
+<p>把每個頭想成一組獨立的查詢。不妨先算完第一層，再切到第 12 層的 <strong>Softmax</strong>，看看同樣是第 70 列，它把多少權重分給別的時間片。熱圖顯示的是權重，單憑它還無法斷言某個頭專門辨認籃球。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼要疊 12 層？</b> 第一層收到的是剛切好的局部特徵。下一層收到的每列都已混入別處的訊息，可以再組合一次。每層都有自己的權重，選單會帶你看該層實際算出的數字。</p>
+</section>
+
+<section id="bridge" data-name="降維投影">
+<h2>7. 接下來要補 1,408 格，先把每列變窄</h2>
+<p>編碼器花了 12 層理解可見的 160 格。下一段要同時處理所有位置。如果仍讓每格帶著 768 欄，線性投影和 MLP 的開銷會很大。先做最後一次 LayerNorm，再乘上一個沒有偏置的矩陣。</p>
+<p class="shape">[1,160,768] · [768,384] = [1,160,384]</p>
+<div class="workbook"></div>
+<p class="why"><b>寬度減半有什麼用？</b> 以一個方形投影矩陣為例，768² = 589,824 個係數，384² = 147,456 個。後者只有四分之一。這也是為什麼模型把理解和補圖分給一深一淺的兩段。</p>
+</section>
+
+<section id="join" data-name="Mask Token 與拼接">
+<h2>8. 空格還沒答案，先給它們座位</h2>
+<p>現在終於輪到右格 678。它沒有經過編碼器，起點和其他 1,407 個空格相同，都是一個學到的 <strong>Mask Token</strong>。怎麼讓它知道自己要補球面，另一格要補地板？先各自加上原來的位置編碼。</p>
+<div id="order"></div>
+<p>作者的寫法先放可見的 160 列，再接上所有待補列。左格仍在列 70。右格從待補清單的列 607，變成解碼器的列 <strong>160 + 607 = 767</strong>。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼能換順序？</b> 兩組 token 都帶著原始地址，解碼器可以看全部位置。只要位置、預測和答案三者對得上，就能按清單順序收答案。</p>
+</section>
+
+<section id="decoder" data-name="Decoder × 4">
+<h2>9. 這一次，讓缺了半顆球的那格發問</h2>
+<p>把焦點從列 70 移到 <strong>列 767</strong>。在解碼器第一層，它只帶著遮罩向量和地址。做完注意力，它就能收進可見位置的內容，也能參考其他待補位置。這是同一條序列上的雙向自注意力。</p>
+<p class="shape">[1,1568,384] → 6 頭 × 64 欄<br>注意力 [1,6,1568,1568]　 ·　MLP 寬度 384 → 1536 → 384</p>
+<p>每頭仍然是 64 欄，所以 Q 仍除以 8。現在每一列的 Softmax 要分配給 1,568 格。這次你可以直接點架構圖上的 Softmax，看列 767 給整段影片的權重。</p>
+<div class="workbook"></div>
+<p class="why"><b>為什麼留著全部位置？</b> 想同時補完每一格，就得一次給每一格一個能收訊息的座位。代價是注意力表變大了，所以解碼器只用 4 層，每層也比較窄。</p>
+</section>
+
+<section id="head" data-name="像素重建">
+<h2>10. 從 384 個特徵還原兩幀的像素</h2>
+<p>取出最後 1,408 列，做一次 LayerNorm，再用線性層把每列展開成 1,536 個數。左格已知，不需要模型替它交答案。右格回到列 767 − 160 = <strong>607</strong>。</p>
+<p class="shape">[1,1408,384] · [384,1536] + [1536] → [1,1408,1536]</p>
+<p>回憶步驟 2。右格第一幀的局部座標是 (8,0)，編號 8 × 16 + 0 = 128。三個顏色從欄 128 × 3 = 384 開始。</p>
+<div class="workbook"></div>
+<p class="answer">模型給球面這一點的三個數是 <strong id="pred"></strong>。</p>
+<p class="why"><b>它猜的是什麼？</b> 這是相對於這塊區域的明暗和顏色起伏。不能直接拿來跟原始的 [87, 58, 60] 比，還得先把答案換到相同的尺度。</p>
+</section>
+
+<section id="target" data-name="原片與重建目標">
+<h2>11. 把藏起來的答案拿出來</h2>
+<p>回頭看架構圖右邊的虛線。這條路從原片出發，繞過編碼器和解碼器，直到計分時才和預測相遇。先把步驟 1 的標準化反過來，恢復 0 到 1 的 RGB。</p>
+<p>接著每一塊單獨處理。拿紅色來說，先求出兩幀共 512 個紅色數值的平均和樣本標準差。綠色、藍色也各做一次。這樣，牆壁整片稍微亮一些時，局部邊緣和紋理仍值得模型注意。</p>
+<p class="formula">目標 = (像素 − 該塊該色平均) ÷ (樣本標準差 + 10⁻⁶)</p>
+<p>留意兩種標準化的差別。LayerNorm 橫跨一個 token 的特徵欄，除以欄數算變異數，ε 放在根號內。這裡橫跨同色的 512 點，除以 511 算變異數，ε 放在根號外。</p>
+<div class="workbook"></div>
+<p class="answer">原來的 [87, 58, 60] 換成計分用的答案是 <strong id="target-value"></strong>。</p>
+</section>
+
+<section id="loss" data-name="MSE 與重建對照">
+<h2>12. 補得有多像？先看一個點，再看整段球路</h2>
+<p>模型和原片現在都用同一把尺。先算右邊那一點的三個差值，把它們平方，再取平均。最後照同樣的方法計算全部被遮住的位置。</p>
+<div class="workbook"></div>
+<div class="scores"><p>球面單點的 MSE<strong id="point"></strong></p><p>整段遮罩區的 MSE<strong id="mse"></strong></p></div>
+<p>分母是 1,408 × 1,536 = <strong>2,162,688</strong>，包含了每個待補區塊裡的所有顏色。單點的誤差和整片的平均可以差很多。這次只看一段影片、一張固定遮罩，不拿它當資料集的成績。</p>
+<div id="results"></div>
+<p>把滑桿拉到樣本 10、11。原片上方的籃球輪廓清楚，重建圖裡卻和籃框糊在一起，誤差圖也亮起一小圈。再看深色牆面，中間大片接近暗紫色。整段平均分數不會告訴你，哪一格漏掉了重要動作。</p>
+<h3>怎麼確認模型沒偷看？</h3>
+<p>我又做了一次對照。只把第 678 塊兩幀的每個色值換成 255 減去原值，遮罩和權重都不變。模型交出的 2,162,688 個數字<strong>全部相同</strong>。答案只有第 607 列改變，整段 MSE 從 0.51689553 變成 0.51859760。這正是圖中那條虛線的用意。</p>
+<p class="why"><b>到這裡就算完了。</b> VideoMAE 用影片本身提供監督訊號，省下逐段標記動作的工作。這個誤差可以用於訓練，這堂課只做前向計算，沒有更新任何權重。</p>
+</section>
+
+<section id="transfer" data-name="如何接動作分類">
+<h2>13. 教練想找的投籃，還差哪一步？</h2>
+<p>就算模型把整座球場補得很漂亮，輸出裡也沒有一欄叫「投籃」。教練真正想用的是編碼器讀懂影片時留下來的特徵。</p>
+<figure class="transfer"><div id="classification"></div><figcaption>從自監督預訓練轉到動作分類。下方流程只說明接法，這次的前向傳播停在重建誤差。</figcaption></figure>
+<p>以 Kinetics-400 分類為例，拿掉重建解碼器和遮罩，讓編碼器讀完 1,568 格。沿著位置取平均，留下 768 個特徵，做 LayerNorm，再接一個 400 類的線性分類頭。要讓這些分數對應到動作名稱，還得用帶標籤的影片微調。</p>
+<p>所以下一次看到「VideoMAE 遮掉九成畫面」時，記得那是模型在做補圖練習時的設定。真的請它看比賽、找動作時，可以把完整的取樣畫面交給它。</p>
+<footer>
+<h3>資料與重算</h3>
+<p>論文　Tong 等人，<a href="https://arxiv.org/abs/2203.12602">VideoMAE</a>，NeurIPS 2022。實作採用作者的<a href="https://github.com/MCG-NJU/VideoMAE/blob/main/PRETRAIN.md">取樣設定</a>、<a href="https://github.com/MCG-NJU/VideoMAE/blob/main/modeling_pretrain.py">預訓練模型</a>、<a href="https://github.com/MCG-NJU/VideoMAE/blob/main/modeling_finetune.py">注意力與分類器</a>和<a href="https://github.com/MCG-NJU/VideoMAE/blob/main/engine_for_pretraining.py">像素目標</a>。</p>
+<p>影片　Erčulj F、Štrumbelj E（2015），PLOS ONE <a href="https://doi.org/10.1371/journal.pone.0128885.s009">S9 Video</a>，取自 <a href="https://commons.wikimedia.org/wiki/File:Basketball-Shot-Types-and-Shot-Success-in-Different-Levels-of-Competitive-Basketball-pone.0128885.s009.ogv">Wikimedia Commons</a>，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。本頁做了抽幀、固定裁切、縮放、遮罩、標示及重建比較。</p>
+<p>權重　<a href="https://huggingface.co/MCG-NJU/videomae-base/tree/dc740ceda42fce44faed2ea03c6d447db72f6af9">MCG-NJU/videomae-base</a>，Kinetics-400 自監督預訓練，<a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>。使用轉檔權重和原版運算設定，在 CPU 以 float32 離線計算。部分中間值採展開公式，與融合運算可能有末位差異。</p>
+<p><a href="https://github.com/chioujryu/ai-notes-mkdocs/tree/v2/tools/videomae">重算說明與測試</a>　·　<a href="../">回到 Video</a>　·　<a href="#story">回到開頭 ↑</a></p>
+</footer>
+</section>
+</main>
+</div>
+</body>
+</html>
